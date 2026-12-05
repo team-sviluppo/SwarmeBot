@@ -400,6 +400,10 @@ extension CompanionClient {
         try await send(try makeRequest("POST", "/api/webhooks/\(id)/rotate"), as: WebhookCreated.self)
     }
 
+    public func webhookCredential(_ id: String) async throws -> WebhookCredentialInfo {
+        try await send(try makeRequest("GET", "/api/webhooks/\(id)/credential"), as: WebhookCredentialInfo.self)
+    }
+
     public func testWebhook(_ id: String) async throws {
         try await send(try makeRequest("POST", "/api/webhooks/\(id)/test", body: ["event": "swarme.test", "message": "Test webhook delivery"]))
     }

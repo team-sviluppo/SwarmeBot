@@ -416,6 +416,7 @@ public final class Routes {
             guard let existing = store.group(m[0]) else { return fail(404, "no such room") }
             if method == "DELETE" {
                 _ = store.deleteGroup(m[0])
+                harness.webhooks.disableForGroup(m[0])
                 return ok(["ok": true])
             }
             if method == "PATCH" {
@@ -831,6 +832,14 @@ public final class Routes {
         if path == "/api/webhooks", method == "POST" {
             let created = try webhooks.create(try r.json())
             return ok(["webhook": .object(created.webhook), "ingress": harness.webhookIngressStatus, "credential": credential(created.webhook, created.secret)], 201)
+        }
+        // the address, the secret (when the engine keeps it) and the ingress, for the detail page
+        if let m = match(#"^/api/webhooks/([\w-]+)/credential$"#, path), method == "GET" {
+            guard let found = webhooks.secret(m[0]) else { return fail(404, "no such webhook") }
+            let endpointId = found.webhook["endpointId"]?.string ?? ""
+            let full = found.secret.map { credential(found.webhook, $0) }
+                ?? ["endpointUrl": WebhookIngress.credential(baseUrl: harness.webhookIngressBaseUrl, endpointId: endpointId, secret: "")["endpointUrl"] ?? .null]
+            return ok(["webhook": .object(found.webhook), "ingress": harness.webhookIngressStatus, "credential": full])
         }
         if let m = match(#"^/api/webhooks/([\w-]+)/(rotate|test)$"#, path), method == "POST" {
             if m[1] == "test" {

@@ -22,19 +22,52 @@ extension Harness {
         let human = userName ?? self.userName
         return sessionMessages(threadId).filter { $0["kind"]?.string == "text" && $0["queued"]?.bool != true && !($0["text"]?.string ?? "").isEmpty }
             .suffix(Self.roomContextMessages)
-            .map { "\($0["role"]?.string == "user" ? human : ($0["from"]?["name"]?.string ?? "Bot")): \($0["text"]?.string ?? "")" }
+            .map { "\(speaker($0, human: human)): \($0["text"]?.string ?? "")" }
             .joined(separator: "\n")
     }
 
-    public func startGroupTurn(groupId: String, text: String) throws {
+    /// A delivery of a webhook that targets a channel (Webhooks.swift).
+    public struct RoomWebhook {
+        public var id: String
+        public var name: String
+        /// The user-configured instructions: @mentions are read from here, never from the payload.
+        public var mentions: String
+        /// Runs once the delivery has been answered, or dropped.
+        public var settled: @MainActor () -> Void
+
+        public init(id: String, name: String, mentions: String, settled: @escaping @MainActor () -> Void = {}) {
+            self.id = id
+            self.name = name
+            self.mentions = mentions
+            self.settled = settled
+        }
+    }
+
+    /// Who said a room message, as the members read it: a webhook delivery is not the human.
+    private func speaker(_ message: JSONObject, human: String) -> String {
+        guard message["role"]?.string == "user" else { return message["from"]?["name"]?.string ?? "Bot" }
+        guard message["source"]?.string == "webhook" else { return human }
+        return "Webhook \"\(message["webhookName"]?.string ?? "")\""
+    }
+
+    public func startGroupTurn(groupId: String, text: String, webhook: RoomWebhook? = nil) throws {
         guard let group = store.group(groupId), let threadId = group["threadId"]?.string else { throw TurnError(status: 404, message: "no such group") }
         guard !roomSessionResets.contains(groupId) else { throw TurnError(status: 409, message: "a new session is being prepared") }
         var message: JSONObject = ["role": "user", "kind": "text", "text": .string(text)]
+        if let webhook {
+            message["source"] = "webhook"
+            message["webhookId"] = .string(webhook.id)
+            message["webhookName"] = .string(webhook.name)
+        }
         if roomIsBusy(groupId) { message["queued"] = true }
         let sent = store.appendMessage(threadId, message)
         // guests from other engines too (MixedRooms.swift)
         let members = roomMembers(group)
-        var responders = PeerText.responders(text, members: members, policy: group["defaultResponder"])
+        var responders = PeerText.responders(webhook?.mentions ?? text, members: members, policy: group["defaultResponder"])
+        // nobody would answer a delivery in a mentions-only channel: everyone reads it
+        if responders.isEmpty, webhook != nil, group["dm"]?.truthy != true {
+            responders = members.filter { $0["hidden"]?.truthy != true }
+        }
         // bot⇄bot channels: chipping in untagged addresses the last speaker
         if responders.isEmpty, group["dm"]?.truthy == true {
             let lastSpeaker = store.messages(threadId).reversed().first { $0["kind"]?.string == "text" && $0["from"] != nil }?["from"]?["botId"]
@@ -42,6 +75,7 @@ extension Harness {
         }
         guard !responders.isEmpty else {
             if let id = sent["id"]?.string { _ = store.patchMessage(threadId, id, ["queued": .null]) }
+            webhook?.settled()
             return
         }
         // a member that is working in another conversation goes last: the others answer meanwhile, and it is waited for
@@ -54,7 +88,10 @@ extension Harness {
         roomQueueIds[groupId] = queueId
         groupQueues[groupId] = Task { @MainActor in
             await previous?.value
+            if webhook != nil { self.webhookRoomTurns.insert(groupId) }
             defer {
+                if webhook != nil { self.webhookRoomTurns.remove(groupId) }
+                webhook?.settled()
                 if self.roomQueueIds[groupId] == queueId {
                     self.groupQueues[groupId] = nil
                     self.roomQueueIds[groupId] = nil
@@ -164,6 +201,11 @@ extension Harness {
         // each member brings its own secrets, as it brings its own connectors
         let secrets = turnSecrets(botId: botId, threadId: threadId, instance: instance, cwd: cwd, computerKind: nil)
         if !secrets.prompt.isEmpty { roomSystem += "\n\n\(secrets.prompt)" }
+        // a webhook delivery: nobody at the keyboard, and its payload is data
+        if webhookRoomTurns.contains(groupId) {
+            roomSystem += "\n\n" + Self.webhookBoundary.trimmingCharacters(in: .whitespaces)
+            markUnattended(botId)
+        }
 
         let minutes = config.roomTurnTimeoutMinutes
         var replyText = ""

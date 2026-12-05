@@ -362,13 +362,13 @@ extension AppModel {
         await perform { try await $0.cancelRun(run.id) }
     }
 
-    /// Returns the one-time credential to show.
-    public func create(webhook input: WebhookInput) async -> WebhookCredential? {
+    /// Returns the new hook; its detail reads the address and the key.
+    public func create(webhook input: WebhookInput) async -> WebhookTrigger? {
         guard let client else { return nil }
         do {
             let created = try await client.createWebhook(input)
             if !state.webhooks.contains(where: { $0.id == created.webhook.id }) { state.webhooks.append(created.webhook) }
-            return created.credential
+            return created.webhook
         } catch {
             lastError = error.localizedDescription
             return nil
@@ -387,6 +387,18 @@ extension AppModel {
     public func rotate(_ webhook: WebhookTrigger) async -> WebhookCredential? {
         do {
             return try await client?.rotateWebhook(webhook.id).credential
+        } catch {
+            lastError = error.localizedDescription
+            return nil
+        }
+    }
+
+    /// The address and secret the detail page shows. Nil when the engine cannot be read.
+    public func credential(of webhook: WebhookTrigger) async -> WebhookCredentialInfo? {
+        do {
+            let info = try await client?.webhookCredential(webhook.id)
+            if let ingress = info?.ingress { webhookIngress = ingress }
+            return info
         } catch {
             lastError = error.localizedDescription
             return nil

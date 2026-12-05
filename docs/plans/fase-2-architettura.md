@@ -285,6 +285,15 @@ Contratto da rispettare: `docs/contract/http-sse.md` (congelato su SwarmeBot `1c
   AppArmor. Le notifiche `warning`/`configWarning` devono arrivare in chat anche se
   `turn/completed` dichiara successo. Divergenza voluta dal vecchio motore Node,
   verificata nello scenario Codex `interactions` (confronto Node non disponibile).
+- **Webhook verso un canale e segreto conservato** (dicembre 2026, solo Swift). Un webhook può avere `groupId`
+  al posto di `botId`: la consegna diventa un messaggio del canale (`source:"webhook"`), in coda dietro i turni
+  del canale, e non una run di routine (niente `runId`). I risponditori si leggono dalle @menzioni del prompt
+  configurato, mai dal payload (un `@Nome` nel payload non deve scegliere chi risponde); in un canale "solo
+  menzioni" rispondono tutti, altrimenti nessuno leggerebbe la consegna. I membri ricevono il confine dei
+  webhook e girano unattended. Il segreto ora resta in `webhooks.json` (0600) accanto all'hash, per la pagina
+  di dettaglio (`GET /api/webhooks/:id/credential`); non entra mai nella lista né nei frame. Il Node mostrava
+  il segreto una volta sola: divergenza voluta, chiesta dall'utente. Nessuno scenario di parità: il Node non
+  ha né l'una né l'altra cosa.
 
 ## Non verificato dal vivo
 

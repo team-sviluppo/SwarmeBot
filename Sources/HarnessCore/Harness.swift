@@ -108,6 +108,10 @@ public final class Harness {
     /// How guest engines show where a mixed channel lives.
     var hostName = "SwarmeBot"
     var unattendedBots: [String: Date] = [:]
+    /// Rooms whose queued dispatch is running a webhook delivery: their members get the webhook boundary.
+    var webhookRoomTurns = Set<String>()
+    /// Channel deliveries of each webhook not yet answered (Automations.swift).
+    var pendingGroupWebhooks: [String: Int] = [:]
     var delegationWatch: [String: (channelId: String?, toBotId: String)] = [:]
     /// Last session window per instance (UsageLimits.swift).
     var usageLimits: [InstanceID: JSON] = [:]

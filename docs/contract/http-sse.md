@@ -213,11 +213,14 @@ Ogni esecuzione (pianificata, "Esegui ora" o webhook) crea una chat intitolata `
 | Metodo | Path | Request | Risposta | React | CC |
 |---|---|---|---|---|---|
 | GET | `/api/webhooks` | — | `{webhooks: WebhookTrigger[], attempts: WebhookAttempt[], ingress:{available, baseUrl, error?}}` | ✅ | ❌ |
-| POST | `/api/webhooks` | `WebhookTriggerInput {name, prompt, botId, runOn?, enabled?, verificationPending?, eventTypes?: string[]}` | 201 `{webhook, ingress, credential:{endpointUrl, secret, url}}` (il secret si vede solo qui e su rotate) | ✅ | ❌ |
+| POST | `/api/webhooks` | `WebhookTriggerInput {name, prompt, botId \| groupId, runOn?, enabled?, verificationPending?, eventTypes?: string[]}` (uno solo fra `botId` e `groupId`, altrimenti 400 `Choose either a Bot or a channel`; `groupId` è un canale di questo motore, non uno specchio) | 201 `{webhook, ingress, credential:{endpointUrl, secret, url}}` | ✅ | ❌ |
 | PATCH | `/api/webhooks/:id` | campi di `WebhookTriggerInput` | `{webhook}` | ✅ | ❌ |
 | DELETE | `/api/webhooks/:id` | — | `{ok:true}` | ✅ | ❌ |
 | POST | `/api/webhooks/:id/rotate` | — | `{webhook, ingress, credential}` | ✅ | ❌ |
+| GET | `/api/webhooks/:id/credential` | — | `{webhook, ingress, credential:{endpointUrl, secret, url}}` (Swift-only: the secret is kept next to its digest for the detail page; a hook made before that has `credential:{endpointUrl}` only until rotated) / 404 | ❌ | ❌ |
 | POST | `/api/webhooks/:id/test` | payload JSON arbitrario (default `{event:"swarme.test", message:"Test webhook delivery"}`) | 202 `{runId?, deliveryId, duplicate, captured?, ignored?}` | ❌ | ❌ |
+
+Swift-only: a hook with `groupId` posts each delivery into that channel as a user message with `source:"webhook"`, `webhookId`, `webhookName` (members read it as `Webhook "<name>"`), queued behind the channel's turns. Responders come from @mentions in the configured `prompt` (never from the payload), then the channel's default responder; in a mentions-only channel every member answers. Members get the webhook boundary in their system prompt and run unattended. The delivery answers 202 without `runId` (no routine run) and `lastRunId` is not set. Deleting the channel pauses its hooks.
 
 ### 2.9 Team library / import-export
 
@@ -488,7 +491,7 @@ mancano **`xai`**, **`vps`**, **`opencodeGo`**, **`localEndpoint`**, **`rooms`**
 
 `Routine{id, name, prompt, botId, runOn:"maus"|"cloud", enabled, schedule, durationMinutes, sameChat?: true, nextRunAt: number|null, createdAt, updatedAt}` (`sameChat` is written only when on; `PATCH` with `false` removes it).
 `RoutineRun{id, routineId, routineName, prompt?, durationMinutes?, botId, runOn, scheduledFor, status:"queued"|"running"|"waiting"|"completed"|"failed"|"cancelled"|"missed", manual, triggerSource?:"schedule"|"manual"|"webhook", webhookId?, deliveryId?, threadId?, startedAt?, finishedAt?, output?, error?, cost?, denials?, createdAt, seenAt?}`.
-`WebhookTrigger{id, endpointId, name, prompt, botId, runOn, enabled, createdAt, updatedAt, lastReceivedAt?, lastRunId?, deliveryCount, verificationPending?, verifiedAt?, verificationSample?{receivedAt, eventName?, contentType?, preview}, eventTypes?}`.
+`WebhookTrigger{id, endpointId, name, prompt, botId? | groupId?, runOn, enabled, createdAt, updatedAt, lastReceivedAt?, lastRunId?, deliveryCount, verificationPending?, verifiedAt?, verificationSample?{receivedAt, eventName?, contentType?, preview}, eventTypes?}`.
 `WebhookAttempt{id, webhookId, receivedAt, outcome:"accepted"|"captured"|"duplicate"|"ignored"|"rejected", statusCode, eventName?, preview?, deliveryId?, runId?, reason?}`.
 
 ---

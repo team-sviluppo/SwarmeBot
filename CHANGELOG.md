@@ -3,6 +3,13 @@
 Release notes describe user-visible changes since the previous version and must always be written in English.
 Before publishing a release, add a section with its exact version number.
 
+## [Unreleased]
+
+### Automations
+
+- Webhooks can now target a channel, not only a single bot. Each delivery arrives in the channel as a message: the members @mentioned in the webhook's task answer, otherwise the channel's usual responder (everyone, if the channel only answers mentions). Deleting the channel pauses its webhooks.
+- A webhook's page now shows how to call it: where it lives (this Mac or a SwarmeBot server), its URL, its API key (hidden until you reveal it) with copy buttons, a sample JSON payload and a ready-to-paste curl request. The key stays visible on the page instead of being shown only once; webhooks created before this version show it after Rotate Key.
+
 ## [0.7.3]
 
 ### Sidebar

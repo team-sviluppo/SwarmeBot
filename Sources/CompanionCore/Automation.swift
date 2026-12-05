@@ -149,7 +149,10 @@ public struct WebhookTrigger: Codable, Hashable, Identifiable, Sendable {
     public var endpointId: String
     public var name: String
     public var prompt: String
-    public var botId: String
+    /// The bot it gives a task to; nil when it targets a channel.
+    public var botId: String?
+    /// The channel (`/api/groups`) it posts into, instead of a bot.
+    public var groupId: String?
     public var runOn: String?
     public var enabled: Bool
     public var createdAt: Double?
@@ -188,11 +191,25 @@ public struct WebhookList: Codable, Sendable {
     public var ingress: WebhookIngress?
 }
 
-/// The private URL and secret. Shown once, on create and rotate.
+/// The private URL and secret, from create, rotate and `GET /api/webhooks/:id/credential`
+/// (no secret there for a hook made before the engine kept it).
 public struct WebhookCredential: Codable, Hashable, Sendable {
     public var endpointUrl: String?
     public var secret: String?
     public var url: String?
+
+    public init(endpointUrl: String? = nil, secret: String? = nil, url: String? = nil) {
+        self.endpointUrl = endpointUrl
+        self.secret = secret
+        self.url = url
+    }
+}
+
+/// `GET /api/webhooks/:id/credential`.
+public struct WebhookCredentialInfo: Codable, Sendable {
+    public var webhook: WebhookTrigger
+    public var ingress: WebhookIngress?
+    public var credential: WebhookCredential?
 }
 
 public struct WebhookCreated: Codable, Sendable {
@@ -200,10 +217,53 @@ public struct WebhookCreated: Codable, Sendable {
     public var credential: WebhookCredential?
 }
 
+/// What the detail page shows to call a hook: a sample JSON body and the curl
+/// command that sends it, with the headers the ingress reads.
+public enum WebhookExample {
+    /// The event a sample carries: the first enabled type, or a made-up one.
+    public static func eventName(_ webhook: WebhookTrigger) -> String {
+        webhook.eventTypes?.first(where: { !$0.isEmpty }) ?? "order.created"
+    }
+
+    public static func payload(_ webhook: WebhookTrigger) -> String {
+        """
+        {
+          "event": "\(escape(eventName(webhook)))",
+          "message": "New order #1042 from Jane Doe",
+          "data": {
+            "orderId": "1042",
+            "customer": "Jane Doe",
+            "total": 59.90,
+            "currency": "EUR"
+          }
+        }
+        """
+    }
+
+    /// `secret` nil: a placeholder in its place.
+    public static func curl(_ webhook: WebhookTrigger, endpointUrl: String, secret: String?) -> String {
+        var lines = ["curl -X POST '\(endpointUrl)'",
+                     "  -H 'Authorization: Bearer \(secret ?? "<API_KEY>")'",
+                     "  -H 'Content-Type: application/json'"]
+        // a hook that filters on event types reads the name from this header
+        if webhook.eventTypes?.isEmpty == false { lines.append("  -H 'X-Webhook-Event: \(eventName(webhook))'") }
+        let body = payload(webhook).split(separator: "\n").map { $0.trimmingCharacters(in: .whitespaces) }.joined(separator: " ")
+            .replacingOccurrences(of: "{ ", with: "{").replacingOccurrences(of: " }", with: "}")
+        lines.append("  -d '\(body.replacingOccurrences(of: "'", with: "'\\''"))'")
+        return lines.joined(separator: " \\\n")
+    }
+
+    private static func escape(_ text: String) -> String {
+        text.replacingOccurrences(of: "\\", with: "\\\\").replacingOccurrences(of: "\"", with: "\\\"")
+    }
+}
+
 public struct WebhookInput: Sendable {
     public var name: String
     public var prompt: String
     public var botId: String
+    /// Set to post into a channel instead of giving the task to `botId`.
+    public var groupId: String?
     public var enabled: Bool
     public var eventTypes: [String]
     /// "maus" (the engine itself) or "cloud".
@@ -224,7 +284,11 @@ public struct WebhookInput: Sendable {
     }
 
     var json: [String: Any] {
-        var out: [String: Any] = ["name": name, "prompt": prompt, "botId": botId, "enabled": enabled, "runOn": runOn, "eventTypes": eventTypes]
+        var out: [String: Any] = ["name": name, "prompt": prompt, "enabled": enabled, "eventTypes": eventTypes]
+        if let groupId { out["groupId"] = groupId } else {
+            out["botId"] = botId
+            out["runOn"] = runOn
+        }
         if let verificationPending { out["verificationPending"] = verificationPending }
         return out
     }

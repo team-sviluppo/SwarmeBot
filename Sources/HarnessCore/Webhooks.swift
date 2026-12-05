@@ -6,10 +6,17 @@
 // surface. Each hook has a capability URL `/hooks/<endpointId>/<secret>` (or
 // the secret as a bearer); only its SHA-256 is stored.
 //
-// A delivery is queued as a routine run (RoutineManager.enqueueWebhook). The
-// payload reaches the bot inside an UNTRUSTED WEBHOOK EVENT DATA block, the
-// instructions come from the user's configuration, and the turn runs
-// unattended, so auto mode does not apply to it.
+// A hook targets one bot (`botId`) or one channel (`groupId`). A delivery to a
+// bot is queued as a routine run (RoutineManager.enqueueWebhook); one to a
+// channel is posted as a room message, queued behind the channel's turns. The
+// payload reaches the bots inside an UNTRUSTED WEBHOOK EVENT DATA block, the
+// instructions come from the user's configuration, and the turns run
+// unattended, so auto mode does not apply to them.
+//
+// The secret is stored next to its digest (the file is 0600) so that the
+// management API can show it again (`GET /api/webhooks/:id/credential`); it is
+// never part of a listed hook or of a frame. Hooks made before that keep only
+// the digest until their secret is rotated.
 #if canImport(CryptoKit)
 import CryptoKit
 #else
@@ -34,6 +41,12 @@ public final class WebhookManager {
                              _ deliveryId: String, _ receivedAt: Double) throws -> JSONObject
         public var cancelQueued: (_ webhookId: String, _ message: String) -> Void
         public var pendingRuns: (_ webhookId: String) -> Int
+        /// "missing", "guest" (a mirror, written only where it lives) or "ready"
+        public var groupState: (String) -> String = { _ in "missing" }
+        /// Posts a delivery into a channel. `mentions` is the trusted text the responders are read from.
+        public var enqueueGroup: (_ webhookId: String, _ name: String, _ prompt: String, _ mentions: String, _ groupId: String) throws -> Void = { _, _, _, _, _ in
+            throw HTTPError(501, "channels are not available")
+        }
     }
 
     /// What the ingress hands over for one request.
@@ -137,14 +150,18 @@ public final class WebhookManager {
 
     // MARK: Definitions
 
-    static func publicTrigger(_ trigger: JSONObject) -> JSONObject { trigger.removing("secretHash") }
+    static func publicTrigger(_ trigger: JSONObject) -> JSONObject { trigger.removing("secretHash").removing("secret") }
 
     /// The schema check zod runs on create/patch bodies.
     static func check(_ body: JSONObject, partial: Bool) throws {
-        for key in ["name", "prompt", "botId"] {
+        for key in ["name", "prompt", "botId", "groupId"] {
             if let value = body[key] { guard value.string != nil else { throw HTTPError(400, "\(key): Invalid input: expected string, received \(typeName(value))") } }
-            else if !partial { throw HTTPError(400, "\(key): Invalid input: expected string, received undefined") }
+            // a channel hook names no bot
+            else if !partial, key != "groupId", key != "botId" || body["groupId"] == nil {
+                throw HTTPError(400, "\(key): Invalid input: expected string, received undefined")
+            }
         }
+        if body["botId"] != nil, body["groupId"] != nil { throw HTTPError(400, "Choose either a Bot or a channel") }
         if let runOn = body["runOn"], !["maus", "cloud"].contains(runOn.string ?? "") {
             throw HTTPError(400, "runOn: Invalid option: expected one of \"maus\"|\"cloud\"")
         }
@@ -168,33 +185,72 @@ public final class WebhookManager {
         }
     }
 
-    func clean(name: String, prompt: String, botId: String, runOn: String, enabled: Bool, verificationPending: Bool?, eventTypes: [String]?) throws -> JSONObject {
+    /// Who a hook speaks to: a bot, or a channel.
+    enum Target: Equatable {
+        case bot(String)
+        case group(String)
+
+        init(_ trigger: JSONObject) {
+            if let group = trigger["groupId"]?.string { self = .group(group) } else { self = .bot(trigger["botId"]?.string ?? "") }
+        }
+
+        /// A body naming one replaces the current target; otherwise it stays.
+        init(_ body: JSONObject, current: JSONObject) {
+            if let group = body["groupId"]?.string { self = .group(group) }
+            else if let bot = body["botId"]?.string { self = .bot(bot) }
+            else { self = Target(current) }
+        }
+    }
+
+    func clean(name: String, prompt: String, target: Target, runOn: String, enabled: Bool, verificationPending: Bool?, eventTypes: [String]?) throws -> JSONObject {
         let name = String(name.trimmingCharacters(in: .whitespacesAndNewlines).prefix(80))
         let prompt = String(prompt.trimmingCharacters(in: .whitespacesAndNewlines).prefix(20_000))
-        let botId = botId.trimmingCharacters(in: .whitespacesAndNewlines)
         if name.isEmpty { throw HTTPError(400, "Give the webhook a name") }
-        if botId.isEmpty { throw HTTPError(400, "Choose a Bot") }
         var seen = Set<String>()
         let types = (eventTypes ?? []).map { String($0.trimmingCharacters(in: .whitespacesAndNewlines).prefix(200)) }
             .filter { !$0.isEmpty && seen.insert($0).inserted }.prefix(20)
-        var clean = JSONObject([
-            ("name", .string(name)), ("prompt", .string(prompt)), ("botId", .string(botId)), ("runOn", .string(runOn)),
-            ("enabled", .bool(enabled)), ("verificationPending", .bool(enabled ? false : verificationPending == true)),
-        ])
+        var clean = JSONObject([("name", .string(name)), ("prompt", .string(prompt))])
+        switch target {
+        case let .bot(id):
+            let botId = id.trimmingCharacters(in: .whitespacesAndNewlines)
+            if botId.isEmpty { throw HTTPError(400, "Choose a Bot") }
+            clean["botId"] = .string(botId)
+            clean["runOn"] = .string(runOn)
+        case let .group(id):
+            let groupId = id.trimmingCharacters(in: .whitespacesAndNewlines)
+            if groupId.isEmpty { throw HTTPError(400, "Choose a channel") }
+            clean["groupId"] = .string(groupId)
+            // a channel's members run where they are
+            clean["runOn"] = "maus"
+        }
+        clean["enabled"] = .bool(enabled)
+        clean["verificationPending"] = .bool(enabled ? false : verificationPending == true)
         if !types.isEmpty { clean["eventTypes"] = .strings(Array(types)) }
         return clean
     }
 
+    func checkTarget(_ clean: JSONObject) throws {
+        if let groupId = clean["groupId"]?.string {
+            switch host.groupState(groupId) {
+            case "missing": throw HTTPError(400, "That channel no longer exists")
+            case "guest": throw HTTPError(400, "That channel is written from where it lives")
+            default: return
+            }
+        }
+        if host.botState(clean["botId"]?.string ?? "") == "missing" { throw HTTPError(400, "That SWARMEno longer exists") }
+    }
+
     public func create(_ body: JSONObject) throws -> (webhook: JSONObject, secret: String) {
         try Self.check(body, partial: false)
-        let clean = try clean(name: body["name"]?.string ?? "", prompt: body["prompt"]?.string ?? "", botId: body["botId"]?.string ?? "",
+        let clean = try clean(name: body["name"]?.string ?? "", prompt: body["prompt"]?.string ?? "", target: Target(body, current: [:]),
                               runOn: body["runOn"]?.string ?? "maus", enabled: body["enabled"]?.bool != false,
                               verificationPending: body["verificationPending"]?.bool, eventTypes: body["eventTypes"]?.array?.compactMap(\.string))
-        if host.botState(clean["botId"]?.string ?? "") == "missing" { throw HTTPError(400, "That SWARMEno longer exists") }
+        try checkTarget(clean)
         let now = nowMillis()
         let secret = "whsec_\(Self.base64url(32))"
         var trigger = JSONObject([("id", .string(newId())), ("endpointId", .string("wh_\(Self.base64url(12))"))]).merging(clean)
         trigger["secretHash"] = .string(Self.hash(secret))
+        trigger["secret"] = .string(secret)
         trigger["createdAt"] = .number(now)
         trigger["updatedAt"] = .number(now)
         trigger["deliveryCount"] = 0
@@ -210,14 +266,17 @@ public final class WebhookManager {
         let current = webhooks[index]
         let clean = try clean(
             name: body["name"]?.string ?? current["name"]?.string ?? "", prompt: body["prompt"]?.string ?? current["prompt"]?.string ?? "",
-            botId: body["botId"]?.string ?? current["botId"]?.string ?? "", runOn: body["runOn"]?.string ?? current["runOn"]?.string ?? "maus",
+            target: Target(body, current: current), runOn: body["runOn"]?.string ?? current["runOn"]?.string ?? "maus",
             enabled: body["enabled"]?.bool ?? current["enabled"]?.bool ?? true,
             verificationPending: body["verificationPending"]?.bool ?? current["verificationPending"]?.bool,
             eventTypes: (body["eventTypes"] ?? current["eventTypes"])?.array?.compactMap(\.string))
-        if host.botState(clean["botId"]?.string ?? "") == "missing" { throw HTTPError(400, "That SWARMEno longer exists") }
+        try checkTarget(clean)
         for (key, value) in clean { webhooks[index][key] = value }
         webhooks[index]["updatedAt"] = .number(nowMillis())
         if clean["eventTypes"] == nil { webhooks[index]["eventTypes"] = Optional<JSON>.none }
+        // the target moved: the other kind's key goes
+        if clean["groupId"] == nil { webhooks[index]["groupId"] = Optional<JSON>.none }
+        if clean["botId"] == nil { webhooks[index]["botId"] = Optional<JSON>.none }
         if body["enabled"]?.bool == false { host.cancelQueued(id, "The webhook was paused before this delivery started") }
         save()
         emit(webhooks[index])
@@ -241,6 +300,7 @@ public final class WebhookManager {
         guard let index = webhooks.firstIndex(where: { $0["id"]?.string == id }) else { return nil }
         let secret = "whsec_\(Self.base64url(32))"
         webhooks[index]["secretHash"] = .string(Self.hash(secret))
+        webhooks[index]["secret"] = .string(secret)
         webhooks[index]["updatedAt"] = .number(nowMillis())
         save()
         emit(webhooks[index])
@@ -259,7 +319,27 @@ public final class WebhookManager {
         if changed { save() }
     }
 
+    /// A channel deleted: its hooks pause, as a deleted bot's do.
+    public func disableForGroup(_ groupId: String) {
+        var changed = false
+        for index in webhooks.indices where webhooks[index]["groupId"]?.string == groupId && webhooks[index]["enabled"]?.bool == true {
+            webhooks[index]["enabled"] = false
+            webhooks[index]["updatedAt"] = .number(nowMillis())
+            emit(webhooks[index])
+            changed = true
+        }
+        if changed { save() }
+    }
+
     public func list() -> [JSONObject] { webhooks.map(Self.publicTrigger) }
+
+    /// The hook and its stored secret: nil when there is no such hook; a nil
+    /// secret for a hook made before secrets were kept (rotate it to get one).
+    public func secret(_ id: String) -> (webhook: JSONObject, secret: String?)? {
+        guard let trigger = webhooks.first(where: { $0["id"]?.string == id }) else { return nil }
+        let secret = trigger["secret"]?.string.flatMap { Self.hash($0) == trigger["secretHash"]?.string ? $0 : nil }
+        return (Self.publicTrigger(trigger), secret)
+    }
 
     // MARK: Deliveries
 
@@ -297,7 +377,17 @@ public final class WebhookManager {
         let trigger = webhooks[index]
         let id = trigger["id"]?.string ?? "", endpoint = trigger["endpointId"]?.string ?? ""
         if trigger["enabled"]?.bool != true { throw HTTPError(409, "This webhook is paused") }
-        if host.botState(trigger["botId"]?.string ?? "") == "missing" { throw HTTPError(410, "The assigned SWARMEno longer exists") }
+        let target = Target(trigger)
+        switch target {
+        case let .bot(botId):
+            if host.botState(botId) == "missing" { throw HTTPError(410, "The assigned SWARMEno longer exists") }
+        case let .group(groupId):
+            switch host.groupState(groupId) {
+            case "missing": throw HTTPError(410, "The assigned channel no longer exists")
+            case "guest": throw HTTPError(409, "The assigned channel is written from where it lives")
+            default: break
+            }
+        }
         let requested = String((event.deliveryId ?? "").trimmingCharacters(in: .whitespacesAndNewlines).prefix(200))
 
         let allowed = trigger["eventTypes"]?.array?.compactMap(\.string) ?? []
@@ -323,19 +413,34 @@ public final class WebhookManager {
         rate[endpoint] = recent
 
         let deliveryId = requested.isEmpty ? newId() : requested
-        let run = try host.enqueue(id, trigger["name"]?.string ?? "", Self.prompt(trigger, event, receivedAt: now, deliveryId: deliveryId),
-                                   trigger["botId"]?.string ?? "", trigger["runOn"]?.string ?? "maus", deliveryId, now)
-        let runId = run["id"]?.string ?? ""
-        deliveries.append(["key": .string("\(endpoint):\(deliveryId)"), "runId": .string(runId), "at": .number(now)])
+        let prompt = Self.prompt(trigger, event, receivedAt: now, deliveryId: deliveryId)
+        let name = trigger["name"]?.string ?? ""
+        var runId: String?
+        switch target {
+        case let .bot(botId):
+            let run = try host.enqueue(id, name, prompt, botId, trigger["runOn"]?.string ?? "maus", deliveryId, now)
+            runId = run["id"]?.string ?? ""
+        case let .group(groupId):
+            // responders come from the configured instructions, never from the payload
+            try host.enqueueGroup(id, name, prompt, trigger["prompt"]?.string ?? "", groupId)
+        }
+        var receipt: JSONObject = ["key": .string("\(endpoint):\(deliveryId)")]
+        if let runId { receipt["runId"] = .string(runId) }
+        receipt["at"] = .number(now)
+        deliveries.append(receipt)
         if deliveries.count > Self.maxDeliveries { deliveries.removeFirst(deliveries.count - Self.maxDeliveries) }
         webhooks[index]["lastReceivedAt"] = .number(now)
-        webhooks[index]["lastRunId"] = .string(runId)
+        if let runId { webhooks[index]["lastRunId"] = .string(runId) }
         webhooks[index]["deliveryCount"] = .number((trigger["deliveryCount"]?.double ?? 0) + 1)
         webhooks[index]["updatedAt"] = .number(now)
         appendAttempt(webhooks[index], event, outcome: "accepted", status: 202, deliveryId: deliveryId, runId: runId)
         save()
         emit(webhooks[index])
-        return ["runId": .string(runId), "deliveryId": .string(deliveryId), "duplicate": false]
+        var result: JSONObject = [:]
+        if let runId { result["runId"] = .string(runId) }
+        result["deliveryId"] = .string(deliveryId)
+        result["duplicate"] = false
+        return result
     }
 
     /// A UI-created hook captures one authenticated request before it may run.

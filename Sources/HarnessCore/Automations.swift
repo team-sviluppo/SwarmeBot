@@ -50,7 +50,28 @@ extension Harness {
                                                         runOn: runOn, deliveryId: deliveryId, receivedAt: receivedAt)
             },
             cancelQueued: { [weak self] webhookId, message in self?.routines.cancelQueuedWebhook(webhookId, message: message) },
-            pendingRuns: { [weak self] in self?.routines.activeWebhookRunCount($0) ?? 0 }
+            pendingRuns: { [weak self] in (self?.routines.activeWebhookRunCount($0) ?? 0) + (self?.pendingGroupWebhooks[$0] ?? 0) },
+            groupState: { [weak self] groupId in
+                guard let group = self?.store.group(groupId) else { return "missing" }
+                return group["guest"] != nil ? "guest" : "ready"
+            },
+            // a channel delivery is a room message, queued behind the channel's turns
+            enqueueGroup: { [weak self] webhookId, name, prompt, mentions, groupId in
+                guard let self else { throw HTTPError(500, "harness gone") }
+                self.pendingGroupWebhooks[webhookId, default: 0] += 1
+                let settled: @MainActor () -> Void = { [weak self] in
+                    guard let self else { return }
+                    let left = (self.pendingGroupWebhooks[webhookId] ?? 1) - 1
+                    self.pendingGroupWebhooks[webhookId] = left > 0 ? left : nil
+                }
+                do {
+                    try self.startGroupTurn(groupId: groupId, text: prompt, webhook: RoomWebhook(id: webhookId, name: name, mentions: mentions, settled: settled))
+                } catch {
+                    settled()
+                    if let turn = error as? TurnError { throw HTTPError(turn.status, turn.message) }
+                    throw error
+                }
+            }
         ))
     }
 }
