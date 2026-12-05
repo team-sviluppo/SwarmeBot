@@ -779,7 +779,7 @@ public final class Harness {
         let persona = description.isEmpty ? "" : "You are \(bot["name"]?.string ?? ""), \(description)"
         // busy flips first so the composer locks; the workspace and folder
         // are settled inside the dispatch, in the Node engine's order
-        store.setActivity(botId, "working")
+        store.setActivity(botId, "working", threadId: threadId)
         store.patchBot(botId, ["unread": false])
         turnUsage[threadId] = nil
 

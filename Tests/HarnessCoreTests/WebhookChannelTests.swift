@@ -159,3 +159,24 @@ final class WebhookChannelTests: XCTestCase {
         XCTAssertTrue(s.adapter.received[0].system?.contains("You are Alfa") == true)
     }
 }
+
+/// Where a busy bot is working, so that a client shows it there.
+@MainActor
+final class WorkingThreadTests: XCTestCase {
+    func testABusyBotSaysWhichConversationItWorksIn() throws {
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent("working-\(UUID().uuidString.prefix(8))", isDirectory: true)
+        defer { try? FileManager.default.removeItem(at: root) }
+        let store = try Store(paths: DataPaths(root: root))
+        let id = store.createBot(seedMessages: false)["id"]!.string!
+        store.setActivity(id, "working", threadId: "room-t")
+        XCTAssertEqual(store.bot(id)?["workingThreadId"]?.string, "room-t")
+        store.setActivity(id, "waiting-on-you")
+        XCTAssertEqual(store.bot(id)?["workingThreadId"]?.string, "room-t", "still that turn")
+        store.setActivity(id, "idle")
+        XCTAssertNil(store.bot(id)?["workingThreadId"], "absent when idle")
+        // a restart never keeps it
+        store.setActivity(id, "working", threadId: "t1")
+        let reopened = try Store(paths: DataPaths(root: root))
+        XCTAssertNil(reopened.bot(id)?["workingThreadId"])
+    }
+}

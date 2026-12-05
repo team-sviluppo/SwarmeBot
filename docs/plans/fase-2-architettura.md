@@ -294,6 +294,13 @@ Contratto da rispettare: `docs/contract/http-sse.md` (congelato su SwarmeBot `1c
   di dettaglio (`GET /api/webhooks/:id/credential`); non entra mai nella lista né nei frame. Il Node mostrava
   il segreto una volta sola: divergenza voluta, chiesta dall'utente. Nessuno scenario di parità: il Node non
   ha né l'una né l'altra cosa.
+- **Dove lavora un bot occupato** (dicembre 2026, solo Swift). `busy` era per bot, non per conversazione: l'app
+  mostrava "Working", Stop e il fumetto nella chat 1:1 aperta anche quando il turno girava in un canale o nella
+  chat di un'automazione. Ora il bot occupato porta `workingThreadId` (scritto da `Store.setActivity` con il
+  thread del turno, tolto a riposo e a ogni riavvio) e l'app mostra il lavoro solo lì. Il blocco resta per bot (il
+  motore non fa due turni dello stesso bot): un messaggio scritto altrove va in coda e parte a fine turno, anche
+  dopo un turno di canale. L'automazione che parte rende ancora live la sua chat sul motore (contratto invariato),
+  ma l'app non ci porta più lo schermo: chi stava su una chat di quel bot ci viene riportato (`switchTask`).
 
 ## Non verificato dal vivo
 

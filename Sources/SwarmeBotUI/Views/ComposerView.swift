@@ -77,7 +77,7 @@ struct ComposerView: View {
                     .frame(height: min(max(height, 20), 160))
                     // 20 + 2 × 6 = the 32 pt buttons, so one line sits on their centre
                     .padding(.vertical, 6)
-                if busy {
+                if workingHere {
                     Button {
                         Task { await model.interrupt() }
                     } label: {
@@ -122,7 +122,7 @@ struct ComposerView: View {
                 HStack {
                     if queued > 0 { Label(tr("%@ in coda", String(queued)), systemImage: "clock").font(.system(size: 11.5)).foregroundStyle(Theme.secondary) }
                     Spacer()
-                    if busy && canSend { Button(tr("Correggi la rotta")) { submit(steering: true) }.buttonStyle(.plain).font(.system(size: 11.5)).foregroundStyle(Theme.accent) }
+                    if workingHere && canSend { Button(tr("Correggi la rotta")) { submit(steering: true) }.buttonStyle(.plain).font(.system(size: 11.5)).foregroundStyle(Theme.accent) }
                 }.padding(.horizontal, 10)
             }
             if let bot = model.selectedBot {
@@ -177,12 +177,26 @@ struct ComposerView: View {
         ChatContext(model: model, bot: bot, room: nil, threadId: bot.threadId, folder: workingFolder(bot), isBusy: model.isBusy(bot))
     }
 
+    /// Busy anywhere: a message waits for the turn to end (the engine queues it).
     private var busy: Bool {
         if let bot = model.selectedBot { return model.isBusy(bot) }
         return model.selectedRoom?.busyBotId != nil
     }
 
+    /// Busy in this conversation: only then can it be stopped or steered from here.
+    private var workingHere: Bool {
+        if let bot = model.selectedBot { return model.isWorkingHere(bot) }
+        return model.selectedRoom?.busyBotId != nil
+    }
+
     private var placeholder: String {
+        if let bot = model.selectedBot {
+            let elsewhere = model.workingElsewhere(bot)
+            if elsewhere.busy, let channel = elsewhere.channel {
+                return tr("%@ sta lavorando in #%@ — il messaggio parte quando ha finito", bot.name, channel)
+            }
+            if elsewhere.busy { return tr("%@ sta lavorando in un'altra chat — il messaggio parte quando ha finito", bot.name) }
+        }
         if busy, let bot = model.selectedBot { return tr("%@ sta lavorando — invia quando il turno finisce", bot.name) }
         if let bot = model.selectedBot { return tr("Scrivi a %@ — @nome per passare la chat a un altro bot", bot.name) }
         if let room = model.selectedRoom { return tr("Scrivi in #%@ — @nome per chiamare un bot", room.name) }

@@ -159,7 +159,7 @@ extension Harness {
             chip("error: effort \"\(effort)\" is not offered by this bot's engine — choose another level in settings")
             return true
         }
-        store.setActivity(botId, "working")
+        store.setActivity(botId, "working", threadId: threadId)
         store.patchGroup(groupId, ["busyBotId": .string(botId)])
         groupSpeakers[threadId] = from.object
 

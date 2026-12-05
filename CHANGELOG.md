@@ -10,6 +10,11 @@ Before publishing a release, add a section with its exact version number.
 - Webhooks can now target a channel, not only a single bot. Each delivery arrives in the channel as a message: the members @mentioned in the webhook's task answer, otherwise the channel's usual responder (everyone, if the channel only answers mentions). Deleting the channel pauses its webhooks.
 - A webhook's page now shows how to call it: where it lives (this Mac or a SwarmeBot server), its URL, its API key (hidden until you reveal it) with copy buttons, a sample JSON payload and a ready-to-paste curl request. The key stays visible on the page instead of being shown only once; webhooks created before this version show it after Rotate Key.
 
+### Fixes
+
+- An automation that starts while you are in a chat of its bot no longer takes that chat's place on screen: you stay where you were, and the run writes in its own chat (a new one, or the one chosen with "Output in the same chat"). If you are looking at something else, the screen no longer jumps to the bot.
+- A bot answering in a channel, or running an automation, no longer shows "Working", Stop and a typing bubble in its own chat. That chat says where the bot is working ("Alfa is working in #Team"), and a message you send there waits for the turn to end.
+
 ## [0.7.3]
 
 ### Sidebar

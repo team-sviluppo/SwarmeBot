@@ -63,6 +63,10 @@ public final class Store {
             if bots[index]["busy"]?.truthy == true || (activity != nil && activity != "idle") { botsMigrated = true }
             bots[index]["busy"] = false
             bots[index]["activity"] = "idle"
+            if bots[index]["workingThreadId"] != nil {
+                bots[index]["workingThreadId"] = Optional<JSON>.none
+                botsMigrated = true
+            }
             if var tasks = bots[index]["tasks"]?.array, tasks.contains(where: { $0["title"]?.string == legacyUntitledTask }) {
                 for t in tasks.indices where tasks[t]["title"]?.string == legacyUntitledTask {
                     tasks[t]["title"] = .string(untitledTask)
@@ -397,12 +401,19 @@ public final class Store {
 
     /// The one way runtime state changes; `busy` is derived from it.
     @discardableResult
-    public func setActivity(_ botId: String, _ activity: String) -> JSONObject? {
+    /// `threadId`: the conversation the turn runs in (a chat of the bot, or a
+    /// channel), written as `workingThreadId` while the bot is busy so that a
+    /// client shows the work there and not in whichever chat of the bot is open.
+    /// Omitted, a busy bot keeps the one it had.
+    public func setActivity(_ botId: String, _ activity: String, threadId: String? = nil) -> JSONObject? {
         guard let index = botIndex(botId) else { return nil }
         let busy = busyActivities.contains(activity)
-        if bots[index]["activity"]?.string == activity, bots[index]["busy"]?.truthy == busy { return bots[index] }
+        let working: String? = busy ? (threadId ?? bots[index]["workingThreadId"]?.string) : nil
+        if bots[index]["activity"]?.string == activity, bots[index]["busy"]?.truthy == busy,
+           bots[index]["workingThreadId"]?.string == working { return bots[index] }
         bots[index]["activity"] = .string(activity)
         bots[index]["busy"] = .bool(busy)
+        bots[index]["workingThreadId"] = working.map(JSON.string)
         saveBots()
         emit(.bot(botId: botId))
         return bots[index]

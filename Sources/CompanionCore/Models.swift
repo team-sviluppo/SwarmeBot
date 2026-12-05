@@ -242,6 +242,8 @@ public struct Bot: Codable, Hashable, Identifiable, Sendable {
     public var modelSelection: ModelSelection
     public var createdAt: Double
     public var busy: Bool?
+    /// While busy: the conversation the turn runs in (one of its chats, or a channel).
+    public var workingThreadId: String?
     public var pinned: Bool?
     public var hidden: Bool?
     public var chiefOfStaff: Bool?

@@ -173,8 +173,9 @@ struct TranscriptView: View {
         }
     }
 
+    /// Working in this chat: a bot busy in a channel or in another of its chats shows nothing here.
     private var isWorking: Bool {
-        if let bot = model.selectedBot { return model.isBusy(bot) }
+        if let bot = model.selectedBot { return model.isWorkingHere(bot) }
         return model.selectedRoom?.busyBotId != nil
     }
 }

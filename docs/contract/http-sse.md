@@ -83,6 +83,9 @@ Variabili che l'harness **passa** ai processi figli (non lette al boot): `OMB_HA
 Path param: `:id`/`:botId`, `:gid` (room), `:tid` (threadId), `:mid` (messageId) = `[\w-]+`.
 Shape ricorrenti: **WireBot** = `BotRecord` senza `resumeCursors`, con `tasks[]` = `TaskRecord` senza
 `resumeCursors`/`lastInstanceId`. **PublicBot** = WireBot + `messages[]` + `activeLeafId` + `tasks[]`.
+Swift-only: while `busy`, a WireBot carries `workingThreadId`, the conversation its turn runs in (one of its chats, or a
+channel's `threadId`); the key is absent when the bot is idle. A client shows the work in that conversation only, not in
+whichever chat of the bot is open (an automation runs in its own chat, a channel turn in the channel).
 **WireGroup** = `GroupRecord` senza `memberResumeCursors`. Vedi §4.
 
 ### 2.1 Bot
