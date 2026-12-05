@@ -202,15 +202,19 @@ extension AppModel {
         await perform { _ = try await $0.switchTask(botId: botId, threadId: threadId) }
     }
 
-    /// A routine or webhook run that starts gets a task of its own, not the
-    /// chat on screen: open that task, so what the bot does is in view.
+    /// A routine or webhook run that starts writes in a chat of its own (a new one, or
+    /// its `sameChat` one), which the engine makes the bot's live chat. The screen does
+    /// not follow it: someone reading or writing in a chat of that bot stays there (it is
+    /// switched back), and someone elsewhere is not moved. The run's chat is the one
+    /// the bot opens on afterwards, marked unread when it is done.
     /// A frame replayed after a reconnect, long after the start, moves nothing.
     func show(run: RoutineRun) async {
-        guard let threadId = run.threadId, state.bot(run.botId) != nil else { return }
+        guard let threadId = run.threadId, let bot = state.bot(run.botId) else { return }
+        let previous = chatBeforeSwitch.removeValue(forKey: run.botId)
         if let startedAt = run.startedAt, Date().timeIntervalSince1970 * 1000 - startedAt > 60_000 { return }
-        selection = .bot(run.botId)
-        guard state.bot(run.botId)?.threadId != threadId else { return }
-        await perform { _ = try await $0.switchTask(botId: run.botId, threadId: threadId) }
+        guard selection == .bot(run.botId), let previous, previous != threadId, bot.threadId == threadId,
+              bot.tasks?.contains(where: { $0.threadId == previous }) == true else { return }
+        await perform { _ = try await $0.switchTask(botId: run.botId, threadId: previous) }
     }
 
     public func renameTask(_ task: BotTask, title: String) async {
@@ -362,13 +366,13 @@ extension AppModel {
         await perform { try await $0.cancelRun(run.id) }
     }
 
-    /// Returns the one-time credential to show.
-    public func create(webhook input: WebhookInput) async -> WebhookCredential? {
+    /// Returns the new hook; its detail reads the address and the key.
+    public func create(webhook input: WebhookInput) async -> WebhookTrigger? {
         guard let client else { return nil }
         do {
             let created = try await client.createWebhook(input)
             if !state.webhooks.contains(where: { $0.id == created.webhook.id }) { state.webhooks.append(created.webhook) }
-            return created.credential
+            return created.webhook
         } catch {
             lastError = error.localizedDescription
             return nil
@@ -387,6 +391,18 @@ extension AppModel {
     public func rotate(_ webhook: WebhookTrigger) async -> WebhookCredential? {
         do {
             return try await client?.rotateWebhook(webhook.id).credential
+        } catch {
+            lastError = error.localizedDescription
+            return nil
+        }
+    }
+
+    /// The address and secret the detail page shows. Nil when the engine cannot be read.
+    public func credential(of webhook: WebhookTrigger) async -> WebhookCredentialInfo? {
+        do {
+            let info = try await client?.webhookCredential(webhook.id)
+            if let ingress = info?.ingress { webhookIngress = ingress }
+            return info
         } catch {
             lastError = error.localizedDescription
             return nil

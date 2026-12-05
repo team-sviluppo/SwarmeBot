@@ -6,7 +6,9 @@ import SwiftUI
 /// outside), in their own window: they are managed, not chatted with.
 struct AutomationsView: View {
     @Environment(AppModel.self) private var model
-    @State private var tab = 0
+    /// Snapshots: `SWARMEBOT_AUTOMATIONS_TAB=webhooks` opens on the first webhook.
+    static let opensOnWebhooks = ProcessInfo.processInfo.environment["SWARMEBOT_AUTOMATIONS_TAB"] == "webhooks"
+    @State private var tab = Self.opensOnWebhooks ? 1 : 0
 
     var body: some View {
         VStack(spacing: 0) {
@@ -341,11 +343,21 @@ private struct PromptEditor: View {
 
 // MARK: - Webhooks
 
+extension WebhookTrigger {
+    /// The bot or channel it speaks to, as the list and the detail name it.
+    @MainActor
+    func targetName(in model: AppModel) -> String {
+        if let groupId {
+            return model.state.rooms.first { $0.id == groupId }.map { "# \($0.name)" } ?? "?"
+        }
+        return botId.flatMap { model.state.bot($0)?.name } ?? "?"
+    }
+}
+
 private struct WebhooksView: View {
     @Environment(AppModel.self) private var model
     @State private var selected: String?
     @State private var creating = false
-    @State private var credential: WebhookCredential?
 
     var body: some View {
         HSplitView {
@@ -353,7 +365,7 @@ private struct WebhooksView: View {
                 ForEach(model.state.webhooks) { webhook in
                     VStack(alignment: .leading, spacing: 2) {
                         Text(webhook.name).font(.system(size: 13, weight: .medium))
-                        Text(tr("%@ consegne · %@", String(webhook.deliveryCount ?? 0), model.state.bot(webhook.botId)?.name ?? "?"))
+                        Text(tr("%@ consegne · %@", String(webhook.deliveryCount ?? 0), webhook.targetName(in: model)))
                             .font(.system(size: 11)).foregroundStyle(.secondary)
                     }
                     .tag(webhook.id)
@@ -363,17 +375,17 @@ private struct WebhooksView: View {
             .scrollContentBackground(.hidden)
             .overlay {
                 if model.state.webhooks.isEmpty {
-                    ContentUnavailableView(tr("Nessun webhook"), systemImage: "link", description: Text(tr("Un URL privato che, quando riceve un POST, dà un compito a un bot.")))
+                    ContentUnavailableView(tr("Nessun webhook"), systemImage: "link", description: Text(tr("Un URL privato che, quando riceve un POST, dà un compito a un bot o a un canale.")))
                 }
             }
             Group {
                 if let id = selected, let webhook = model.state.webhooks.first(where: { $0.id == id }) {
-                    WebhookDetail(webhook: webhook) { credential = $0 }
+                    WebhookDetail(webhook: webhook)
                 } else {
                     Text(tr("Seleziona un webhook")).foregroundStyle(.secondary).frame(maxWidth: .infinity, maxHeight: .infinity)
                 }
             }
-            .frame(minWidth: 420)
+            .frame(minWidth: 460)
         }
         .toolbar {
             Button { creating = true } label: { Label(tr("Nuovo webhook"), systemImage: "plus") }
@@ -384,23 +396,21 @@ private struct WebhooksView: View {
                     .font(.system(size: 11.5)).foregroundStyle(Theme.warning).padding(8)
             }
         }
-        .sheet(isPresented: $creating) {
-            WebhookCreator { credential = $0 }
+        .onChange(of: model.state.webhooks.first?.id) {
+            if AutomationsView.opensOnWebhooks, selected == nil { selected = model.state.webhooks.first?.id }
         }
-        .sheet(item: Binding(get: { credential.map { CredentialBox(credential: $0) } }, set: { credential = $0?.credential })) { box in
-            CredentialSheet(credential: box.credential)
+        .onAppear {
+            if AutomationsView.opensOnWebhooks, selected == nil { selected = model.state.webhooks.first?.id }
+        }
+        .sheet(isPresented: $creating) {
+            // the detail shows the address and the key: open it on the new hook
+            WebhookCreator { selected = $0 }
         }
     }
 }
 
-private struct CredentialBox: Identifiable {
-    let credential: WebhookCredential
-    var id: String { credential.url ?? credential.endpointUrl ?? "credential" }
-}
-
 private struct WebhookDetail: View {
     let webhook: WebhookTrigger
-    let showCredential: (WebhookCredential) -> Void
     @Environment(AppModel.self) private var model
 
     var body: some View {
@@ -408,18 +418,20 @@ private struct WebhookDetail: View {
         Form {
             Section {
                 Toggle(tr("Attivo"), isOn: Binding(get: { webhook.enabled }, set: { v in Task { await model.update(webhook, ["enabled": v]) } }))
-                LabeledContent(tr("Bot"), value: model.state.bot(webhook.botId)?.name ?? "?")
+                LabeledContent(webhook.groupId == nil ? tr("Bot") : tr("Canale"), value: webhook.targetName(in: model))
                 LabeledContent(tr("Prompt")) { Text(webhook.prompt).textSelection(.enabled) }
+                if let types = webhook.eventTypes, !types.isEmpty {
+                    LabeledContent(tr("Tipi di evento")) { Text(verbatim: types.joined(separator: ", ")).textSelection(.enabled) }
+                }
                 if webhook.verificationPending == true {
                     Text(tr("In attesa del primo evento di verifica.")).foregroundStyle(Theme.warning)
                 }
             }
+            WebhookCallSection(webhook: webhook)
             Section {
                 HStack {
                     Button(tr("Invia test")) { Task { await model.test(webhook) } }
-                    Button(tr("Ruota URL privato")) {
-                        Task { if let credential = await model.rotate(webhook) { showCredential(credential) } }
-                    }
+                    Button(tr("Ruota chiave")) { Task { _ = await model.rotate(webhook) } }
                     Spacer()
                     Button(tr("Elimina"), role: .destructive) { Task { await model.delete(webhook) } }
                 }
@@ -447,19 +459,198 @@ private struct WebhookDetail: View {
     }
 }
 
+/// How to call the hook: where it lives, its URL, its API key and a sample
+/// request. Read from the engine, which keeps the secret (0600) for this page.
+private struct WebhookCallSection: View {
+    let webhook: WebhookTrigger
+    @Environment(AppModel.self) private var model
+    @State private var info: WebhookCredentialInfo?
+    @State private var loaded = false
+    @State private var revealed = false
+
+    var body: some View {
+        Section {
+            if let info, let endpoint = info.credential?.endpointUrl {
+                let secret = info.credential?.secret
+                LabeledContent(tr("Dove")) { Text(location(info.ingress)).multilineTextAlignment(.trailing) }
+                if let warning = warning(info.ingress) {
+                    Text(warning).font(.system(size: 11.5)).foregroundStyle(Theme.warning)
+                }
+                CopyRow(label: tr("URL"), shown: endpoint, value: endpoint)
+                if let secret {
+                    CopyRow(label: tr("API key"), shown: revealed ? secret : masked(secret), value: secret) {
+                        Button { revealed.toggle() } label: { Image(systemName: revealed ? "eye.slash" : "eye") }
+                            .buttonStyle(.borderless)
+                            .help(revealed ? tr("Nascondi") : tr("Mostra"))
+                    }
+                    Text(tr("Mandala nell'header Authorization: Bearer <API key> (o X-Swarme-Secret). In alternativa, l'URL privato la contiene già:"))
+                        .font(.system(size: 11)).foregroundStyle(.secondary)
+                    if let url = info.credential?.url {
+                        CopyRow(label: tr("URL privato"), shown: revealed ? url : endpoint + "/" + masked(secret), value: url)
+                    }
+                } else {
+                    LabeledContent(tr("API key")) {
+                        VStack(alignment: .trailing, spacing: 4) {
+                            Text(tr("Non disponibile: questo webhook è stato creato prima che il motore conservasse la chiave."))
+                                .font(.system(size: 11.5)).foregroundStyle(.secondary).multilineTextAlignment(.trailing)
+                            Button(tr("Genera una nuova chiave")) { Task { _ = await model.rotate(webhook) } }.controlSize(.small)
+                        }
+                    }
+                }
+                CodeBlock(title: tr("Payload di esempio"), code: WebhookExample.payload(webhook))
+                CodeBlock(title: tr("Richiesta di esempio"),
+                          code: WebhookExample.curl(webhook, endpointUrl: endpoint, secret: revealed ? secret : secret.map(masked)),
+                          copy: WebhookExample.curl(webhook, endpointUrl: endpoint, secret: secret))
+                Text(hint).font(.system(size: 11)).foregroundStyle(.secondary)
+            } else if loaded {
+                Text(tr("Non riesco a leggere l'indirizzo del webhook da %@.", model.engineName)).foregroundStyle(.secondary)
+            } else {
+                ProgressView().controlSize(.small)
+            }
+        } header: {
+            Text(tr("Come chiamarlo"))
+        }
+        // a rotation changes updatedAt (frame `webhook`): read the new key
+        .task(id: "\(webhook.id)-\(webhook.updatedAt ?? 0)") {
+            info = await model.credential(of: webhook)
+            loaded = true
+        }
+        .onChange(of: webhook.id) { revealed = false }
+    }
+
+    private var hint: String {
+        var text = tr("Il corpo può essere qualunque JSON: il bot lo riceve come dati, sotto il compito configurato.")
+        if webhook.eventTypes?.isEmpty == false {
+            text += " " + tr("Questo webhook accetta solo i tipi di evento elencati, letti dall'header X-Webhook-Event (o X-GitHub-Event).")
+        }
+        text += " " + tr("Un header Idempotency-Key univoco evita di eseguire due volte la stessa consegna.")
+        return text
+    }
+
+    private func masked(_ secret: String) -> String { String(secret.prefix(9)) + String(repeating: "•", count: 12) }
+
+    private func location(_ ingress: WebhookIngress?) -> String {
+        if model.isRemote { return tr("Server SwarmeBot %@", model.engineName) }
+        return tr("Questo Mac (solo in locale)")
+    }
+
+    private func warning(_ ingress: WebhookIngress?) -> String? {
+        if let ingress, !ingress.available { return tr("Ricezione webhook non disponibile: %@", ingress.error ?? tr("porta occupata")) }
+        if ingress?.baseUrl?.hasPrefix("unix:") == true {
+            return tr("%@ non ha un indirizzo pubblico per i webhook: configuralo, poi rigenera il segreto dal pannello Automazioni.", model.engineName)
+        }
+        if !model.isRemote {
+            return tr("L'indirizzo risponde solo su questo Mac: per riceverlo da fuori serve un tunnel, oppure crea il webhook su un server SwarmeBot.")
+        }
+        return nil
+    }
+}
+
+/// A label, a monospaced value and a copy button (plus any extra control).
+private struct CopyRow<Extra: View>: View {
+    let label: String
+    let shown: String
+    let value: String
+    @ViewBuilder var extra: () -> Extra
+
+    init(label: String, shown: String, value: String, @ViewBuilder extra: @escaping () -> Extra = { EmptyView() }) {
+        self.label = label
+        self.shown = shown
+        self.value = value
+        self.extra = extra
+    }
+
+    var body: some View {
+        LabeledContent(label) {
+            HStack(spacing: 6) {
+                Text(verbatim: shown).font(.system(size: 11.5, design: .monospaced)).textSelection(.enabled)
+                    .lineLimit(2).truncationMode(.middle).multilineTextAlignment(.trailing)
+                extra()
+                CopyButton(value: value)
+            }
+        }
+    }
+}
+
+private struct CopyButton: View {
+    let value: String
+    @State private var copied = false
+
+    var body: some View {
+        Button {
+            NSPasteboard.general.clearContents()
+            NSPasteboard.general.setString(value, forType: .string)
+            copied = true
+            Task {
+                try? await Task.sleep(nanoseconds: 1_200_000_000)
+                copied = false
+            }
+        } label: {
+            Image(systemName: copied ? "checkmark" : "doc.on.doc")
+        }
+        .buttonStyle(.borderless)
+        .help(tr("Copia"))
+    }
+}
+
+/// A titled block of monospaced text with a copy button.
+private struct CodeBlock: View {
+    let title: String
+    let code: String
+    /// What the button copies, when it differs from what is shown (a masked key).
+    var copy: String?
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 6) {
+            HStack {
+                Text(title).font(.system(size: 12, weight: .medium))
+                Spacer()
+                CopyButton(value: copy ?? code)
+            }
+            Text(verbatim: code)
+                .font(.system(size: 11, design: .monospaced))
+                .textSelection(.enabled)
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .padding(8)
+                .background(RoundedRectangle(cornerRadius: Theme.smallRadius).fill(Theme.inset))
+                .overlay(RoundedRectangle(cornerRadius: Theme.smallRadius).stroke(Theme.hairline))
+        }
+    }
+}
+
 private struct WebhookCreator: View {
-    let created: (WebhookCredential) -> Void
+    let created: (String) -> Void
     @Environment(AppModel.self) private var model
     @Environment(\.dismiss) private var dismiss
     @State private var name = ""
     @State private var prompt = ""
+    @State private var toChannel = false
     @State private var botId = ""
+    @State private var groupId = ""
     @State private var events = ""
+
+    /// Channels that live on this engine: a mirror is written where it lives, a bot⇄bot channel has no human.
+    private var channels: [Room] { model.state.rooms.filter { $0.guest == nil && $0.dm != true } }
 
     var body: some View {
         Form {
             TextField(tr("Nome"), text: $name)
-            Picker(tr("Bot"), selection: $botId) { ForEach(model.visibleBots) { Text($0.name).tag($0.id) } }
+            Picker(tr("Destinazione"), selection: $toChannel) {
+                Text(tr("Bot")).tag(false)
+                Text(tr("Canale")).tag(true)
+            }
+            .pickerStyle(.segmented)
+            if toChannel {
+                if channels.isEmpty {
+                    Text(tr("Nessun canale su %@: creane uno dalla barra laterale.", model.engineName)).foregroundStyle(.secondary)
+                } else {
+                    Picker(tr("Canale"), selection: $groupId) { ForEach(channels) { Text(verbatim: "# \($0.name)").tag($0.id) } }
+                }
+                Text(tr("La consegna arriva nel canale come un messaggio: rispondono i membri nominati con @ nel compito, altrimenti chi risponde di solito nel canale (tutti, se il canale risponde solo alle menzioni)."))
+                    .font(.system(size: 11)).foregroundStyle(.secondary)
+            } else {
+                Picker(tr("Bot"), selection: $botId) { ForEach(model.visibleBots) { Text($0.name).tag($0.id) } }
+            }
             Section {
                 PromptEditor(text: $prompt)
             } header: {
@@ -470,50 +661,25 @@ private struct WebhookCreator: View {
             }
         }
         .formStyle(.grouped)
-        .frame(width: 520, height: 480)
-        .onAppear { botId = model.visibleBots.first?.id ?? "" }
+        .frame(width: 520, height: 540)
+        .onAppear {
+            botId = model.visibleBots.first?.id ?? ""
+            groupId = channels.first?.id ?? ""
+        }
         .toolbar {
             ToolbarItem(placement: .cancellationAction) { Button(tr("Annulla")) { dismiss() } }
             ToolbarItem(placement: .confirmationAction) {
                 Button(tr("Crea")) {
                     let types = events.split(separator: ",").map { $0.trimmingCharacters(in: .whitespaces) }.filter { !$0.isEmpty }
-                    let input = WebhookInput(name: name, prompt: prompt, botId: botId, enabled: true, eventTypes: types)
+                    var input = WebhookInput(name: name, prompt: prompt, botId: toChannel ? "" : botId, enabled: true, eventTypes: types)
+                    if toChannel { input.groupId = groupId }
                     Task {
-                        if let credential = await model.create(webhook: input) { created(credential) }
+                        if let webhook = await model.create(webhook: input) { created(webhook.id) }
                     }
                     dismiss()
                 }
-                .disabled(name.isEmpty || prompt.isEmpty || botId.isEmpty)
+                .disabled(name.isEmpty || prompt.isEmpty || (toChannel ? groupId.isEmpty : botId.isEmpty))
             }
         }
-    }
-}
-
-/// The private URL, shown once: the harness never returns the secret again.
-private struct CredentialSheet: View {
-    let credential: WebhookCredential
-    @Environment(\.dismiss) private var dismiss
-
-    var body: some View {
-        VStack(alignment: .leading, spacing: 12) {
-            Text(tr("URL privato del webhook")).font(.headline)
-            Text(tr("Copialo ora: il segreto non verrà mostrato di nuovo.")).foregroundStyle(Theme.warning)
-            if let url = credential.url {
-                HStack {
-                    Text(url).font(.system(size: 12, design: .monospaced)).textSelection(.enabled).lineLimit(3)
-                    Button(tr("Copia")) {
-                        NSPasteboard.general.clearContents()
-                        NSPasteboard.general.setString(url, forType: .string)
-                    }
-                }
-            }
-            if let endpoint = credential.endpointUrl, let secret = credential.secret {
-                Text(tr("Oppure: POST %@ con header Authorization: Bearer %@", endpoint, secret))
-                    .font(.system(size: 11, design: .monospaced)).foregroundStyle(.secondary).textSelection(.enabled)
-            }
-            HStack { Spacer(); Button(tr("Fatto")) { dismiss() }.keyboardShortcut(.defaultAction) }
-        }
-        .padding(20)
-        .frame(width: 520)
     }
 }

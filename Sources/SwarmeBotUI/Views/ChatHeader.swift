@@ -121,8 +121,9 @@ struct ChatHeader: View {
         }
     }
 
+    /// Stop belongs to the conversation the turn runs in.
     private var busy: Bool {
-        if let bot = model.selectedBot { return model.isBusy(bot) }
+        if let bot = model.selectedBot { return model.isWorkingHere(bot) }
         return model.selectedRoom?.busyBotId != nil
     }
 

@@ -95,6 +95,7 @@ Useful environment variables:
 - `SWARMEBOT_SNAPSHOT=/path.png` (+ `SWARMEBOT_SNAPSHOT_DELAY`) — screenshot the window, no screen-recording permission needed.
 - `SWARMEBOT_SELECT=bot:<id>` or `room:<id>` — the opening chat on test data.
 - `SWARMEBOT_OPEN=palette`, `find` (with `SWARMEBOT_FIND=<query>`), `settings` (with `SWARMEBOT_SETTINGS_TAB=skills` and `SWARMEBOT_SNAPSHOT_WINDOW=<the tab's title>`) or a plugin command id (e.g. `code.scripts`) — open it after launch for snapshots.
+- `SWARMEBOT_OPEN=automations` with `SWARMEBOT_AUTOMATIONS_TAB=webhooks` (and `SWARMEBOT_SNAPSHOT_WINDOW=Automations`) — the Automations window on its first webhook.
 - `SWARMEBOT_LINUX_ENGINES=build/linux` — use locally built Linux engines instead of downloading them.
 - Engine: `OMB_PORT`, `OMB_DATA_DIR`, `OMB_WEBHOOK_PORT` (same names as the old Node engine).
 - Logs: `~/Library/Logs/SwarmeBot/server.log`.

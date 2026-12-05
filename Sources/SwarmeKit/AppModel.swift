@@ -49,6 +49,9 @@ public final class AppModel {
     /// Where the transcript should land after a search jump.
     public var focusMessageId: String?
     public internal(set) var webhookIngress: WebhookIngress?
+    /// The chat that was on screen when the engine moved a bot to another one (an automation
+    /// opening its chat): `show(run:)` brings it back. Keyed by bot.
+    @ObservationIgnored var chatBeforeSwitch: [String: String] = [:]
     /// UI routing that menu commands need to reach.
     public var showPalette = false
     public var showNewRoom = false
@@ -219,6 +222,7 @@ public final class AppModel {
                        state.routineRuns.first(where: { $0.id == run.id })?.status != "running" {
                         started = run
                     }
+                    rememberChatOnScreen(before: frame.frame)
                     state.apply(frame)
                     stateVersion &+= 1
                     if let started { Task { await self.show(run: started) } }
@@ -374,6 +378,25 @@ public final class AppModel {
 
     public func isBusy(_ bot: Bot) -> Bool {
         bot.busy == true || ["working", "waiting-on-you", "no-signal"].contains(bot.activity ?? "")
+    }
+
+    /// Busy in the chat of the bot that is open, not in another of its chats (an automation's)
+    /// or in a channel. An engine that does not say where (older ones) counts as here.
+    /// The chat on screen before a `bot` frame makes another one live (read before the frame lands).
+    func rememberChatOnScreen(before frame: Frame) {
+        guard case let .bot(bot) = frame, selection == .bot(bot.id),
+              let current = state.bot(bot.id)?.threadId, current != bot.threadId else { return }
+        chatBeforeSwitch[bot.id] = current
+    }
+
+    public func isWorkingHere(_ bot: Bot) -> Bool {
+        isBusy(bot) && (bot.workingThreadId == nil || bot.workingThreadId == bot.threadId)
+    }
+
+    /// Where a bot busy elsewhere is working: the channel's name, or nil for another of its chats.
+    public func workingElsewhere(_ bot: Bot) -> (busy: Bool, channel: String?) {
+        guard isBusy(bot), let thread = bot.workingThreadId, thread != bot.threadId else { return (false, nil) }
+        return (true, state.rooms.first { $0.threadId == thread }?.name)
     }
 
     // MARK: - Doing

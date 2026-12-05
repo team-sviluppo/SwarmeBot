@@ -35,6 +35,8 @@ extension Translations {
         "%@ membri": "%@ members",
         "%@ Riprovo automaticamente.": "%@ Retrying automatically.",
         "%@ sta lavorando — invia quando il turno finisce": "%@ is working — send when the turn ends",
+        "%@ sta lavorando in #%@ — il messaggio parte quando ha finito": "%@ is working in #%@ — your message goes when it's done",
+        "%@ sta lavorando in un'altra chat — il messaggio parte quando ha finito": "%@ is working in another chat — your message goes when it's done",
         "%@ strumenti": "%@ tools",
         "%@ testo incollato": "%@ pasted text",
         ", si azzera alle %@": ", resets at %@",
