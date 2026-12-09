@@ -374,7 +374,15 @@ extension AppModel {
             if !state.webhooks.contains(where: { $0.id == created.webhook.id }) { state.webhooks.append(created.webhook) }
             return created.webhook
         } catch {
-            lastError = error.localizedDescription
+            // an engine before 0.7.4 requires a bot on every hook: say what to do
+            // instead of its schema error
+            if input.groupId != nil, error.localizedDescription.contains("botId: Invalid input") {
+                lastError = isRemote
+                    ? tr("Il motore di %@ non conosce ancora i webhook su un canale: aggiornalo da Impostazioni › Server remoti e riprova.", engineName)
+                    : tr("Il motore di questo Mac non conosce ancora i webhook su un canale: riavvia SwarmeBot e riprova.")
+            } else {
+                lastError = error.localizedDescription
+            }
             return nil
         }
     }

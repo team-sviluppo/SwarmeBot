@@ -121,6 +121,8 @@ extension Translations {
         "Il bot chiede aiuto: %@": "The bot asks for help: %@",
         "Il server compatibile OpenAI riceve i file come testo: %@ non si può leggere. Allega testo, codice, CSV, JSON, Markdown, PDF o immagini.": "The OpenAI-compatible server receives files as text: %@ can't be read. Attach text, code, CSV, JSON, Markdown, PDF or images.",
         "Il motore di questa chat non legge immagini: rimuovile o cambia modello.": "This chat's engine can't read images: remove them or change model.",
+        "Il motore di %@ non conosce ancora i webhook su un canale: aggiornalo da Impostazioni › Server remoti e riprova.": "%@'s engine doesn't support channel webhooks yet: update it from Settings › Remote servers and try again.",
+        "Il motore di questo Mac non conosce ancora i webhook su un canale: riavvia SwarmeBot e riprova.": "This Mac's engine doesn't support channel webhooks yet: restart SwarmeBot and try again.",
         "Il motore non è partito": "The engine didn't start",
         "Immagine": "Image",
         "Immagine incollata": "Pasted image",
