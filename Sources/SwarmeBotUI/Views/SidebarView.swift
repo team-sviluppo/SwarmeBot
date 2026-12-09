@@ -76,7 +76,8 @@ struct SidebarView: View {
         let sections = local ? filteredSections : peer.map(peerSections) ?? []
         visible += sections.map { $0.name.map(SidebarItem.section) ?? .unassigned }
         if !(local ? filteredRooms : peer.map(peerRooms) ?? []).isEmpty { visible.append(.rooms) }
-        visible += model.remoteEngines.filter { query.isEmpty || !remoteBots($0).isEmpty }.map { .engine($0.id) }
+        visible += model.remoteEngines.filter { query.isEmpty || !remoteBots($0).isEmpty || !remoteRooms($0).isEmpty }
+            .map { .engine($0.id) }
         return layout.blocks(visible)
     }
 
@@ -204,26 +205,33 @@ struct SidebarView: View {
         }
     }
 
-    /// A server: one section named after it, all its bots, no sections of its own.
+    /// A server: one section named after it, all its bots, then its channels;
+    /// no sections of its own.
     @ViewBuilder
     private func remoteSection(_ engine: RemoteEngine, first: Bool, blocks: [SidebarItem]) -> some View {
         let choice = EngineChoice.remote(engine.id)
         let shown = model.engineChoice == choice
         let peer = shown ? nil : model.peer(choice)
         let bots = remoteBots(engine)
+        let rooms = remoteRooms(engine)
         let key = "#engine:\(engine.id)"
-        reorderable(SectionHeader(title: engine.name, count: bots.count, first: first, collapsed: collapsed.contains(key),
+        reorderable(SectionHeader(title: engine.name, count: bots.count + rooms.count, first: first, collapsed: collapsed.contains(key),
                                   icon: "server.rack", status: shown ? model.status == .live : peer?.reachable ?? false) { flip(key) },
                     .engine(engine.id), blocks: blocks)
             .contextMenu {
                 Button(tr("Nuovo bot su %@", engine.name)) { Task { await model.createBot(on: choice) } }
+                // the sheet creates the channel on the engine shown: switch to this one first
+                Button(tr("Nuovo canale su %@…", engine.name)) {
+                    if !shown { model.select(engine: choice) }
+                    model.showNewRoom = true
+                }
                 Divider()
                 moveButtons(.engine(engine.id), blocks: blocks)
                 Divider()
                 Button(tr("Impostazioni dei server remoti…")) { openSettings() }
             }
         if !collapsed.contains(key) {
-            if bots.isEmpty {
+            if bots.isEmpty, rooms.isEmpty {
                 Text(shown || peer?.reachable == true ? tr("Nessun bot") : tr("Collegamento in corso…"))
                     .font(.system(size: 11.5))
                     .foregroundStyle(Theme.tertiary)
@@ -241,7 +249,35 @@ struct SidebarView: View {
                     peerRow(bot, of: peer, on: choice, list: bots)
                 }
             }
+            if !rooms.isEmpty {
+                Text(tr("Canali"))
+                    .font(.system(size: 11))
+                    .foregroundStyle(Theme.tertiary)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .padding(.horizontal, 10)
+                    .padding(.top, bots.isEmpty ? 2 : 8)
+                    .padding(.bottom, 2)
+            }
+            if shown {
+                ForEach(rooms) { room in
+                    RoomRow(room: room, selected: model.selection == .room(room.id))
+                        .onTapGesture { model.selection = .room(room.id) }
+                }
+            } else if let peer {
+                ForEach(rooms, id: \.peerKey) { room in
+                    RoomRow(room: room, selected: false, peer: peer)
+                        .onTapGesture { model.open(room: room.id, on: choice) }
+                }
+            }
         }
+    }
+
+    /// A server's channels that match the search, without the mirrors of this
+    /// Mac's own mixed channels (the ones this Mac hosts: they are in "Canali").
+    private func remoteRooms(_ engine: RemoteEngine) -> [Room] {
+        let choice = EngineChoice.remote(engine.id)
+        let rooms = model.engineChoice == choice ? model.state.rooms : model.peer(choice)?.state.rooms ?? []
+        return filter(rooms.filter { $0.dm != true && ($0.guest == nil || $0.guest?.deviceId != engine.deviceId) })
     }
 
     /// A server's bots that match the search, pinned first, then in the user's order.

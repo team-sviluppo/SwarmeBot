@@ -3,6 +3,12 @@
 Release notes describe user-visible changes since the previous version and must always be written in English.
 Before publishing a release, add a section with its exact version number.
 
+## [Unreleased]
+
+### Sidebar
+
+- Channels created on a remote server now appear in the sidebar, under that server's bots. Click one to open it: the window switches to that server, as it does for its bots. The sidebar search finds them too, and a server's menu has a new "New channel on …" item.
+
 ## [0.7.4]
 
 ### Automations

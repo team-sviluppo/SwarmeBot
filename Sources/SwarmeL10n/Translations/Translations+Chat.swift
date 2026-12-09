@@ -184,6 +184,7 @@ extension Translations {
         "Nuovo bot": "New bot",
         "Nuovo bot remoto": "New remote bot",
         "Nuovo bot su %@": "New bot on %@",
+        "Nuovo canale su %@…": "New channel on %@…",
         "Nuovo bot su questo Mac (⌘N) o su un server, nuovo canale (⇧⌘N)": "New bot on this Mac (⌘N) or on a server, new channel (⇧⌘N)",
         "Nuovo canale": "New channel",
         "Nuovo canale…": "New channel…",
