@@ -791,7 +791,7 @@ Non verificato:
 - Prima pubblicazione dei motori Linux con `release-mac.sh`; prova dell'app firmata (Portachiavi reale).
 - Login di pi copiato da interfaccia: non cliccato, perché copierebbe le chiavi reali dell'utente
   (la logica è coperta da `PiConfigIntegrationTests`).
-- Più avanti: canali dei server nella barra laterale, notifiche dei motori non mostrati, approvazioni sui
+- Più avanti: notifiche dei motori non mostrati, approvazioni sui
   bot remoti (fine di R5), OAuth sul motore remoto, app iOS con notifiche (APNs).
 
 ### Barra laterale con tutti i motori (2026-10-20)
@@ -805,7 +805,20 @@ Non verificato:
   motore = `select(engine:)` + selezione del bot; il motore lasciato diventa un peer con lo stato e il
   cursore che aveva, quindi la sua sezione non si svuota.
 - I bot dei motori non mostrati non hanno menu contestuale (le azioni andrebbero al motore mostrato); i canali
-  dei server non sono in barra.
+  dei server non sono in barra (aggiunti il 2026-12-09, vedi sotto).
+
+### Canali dei server nella barra laterale (2026-12-09)
+
+- La sezione di ogni server mostra, sotto i suoi bot, i suoi canali (etichetta "Canali"), letti dallo stato
+  della finestra se il server è quello mostrato, altrimenti dal suo `EnginePeer` (il fleet dell'hello include
+  già i `groups`). Clic su un canale di un server non mostrato = `open(room:on:)`, che passa a quel motore.
+- Esclusi i DM e gli specchi dei canali misti ospitati da questo Mac (`guest.deviceId` uguale al
+  `deviceId` del Mac su quel server): quelli sono già in "Canali" del Mac.
+- La ricerca della barra filtra anche i canali; un server resta visibile se ha almeno un bot o un canale che
+  corrisponde. Menu contestuale del server: "Nuovo canale su …", che prima passa al server (il foglio crea il
+  canale sul motore mostrato).
+- Verificato: `swift build` senza warning nuovi, `swift test` verde. Non verificato a schermo: l'avvio dei
+  motori di prova (locale + `serve --remote` dietro Caddy) non è stato autorizzato in questa sessione.
 - Verificato su `SWARMEBOT_HOME` di prova, con un secondo motore `serve --remote` locale come "VPS di prova":
   screenshot con il Mac attivo (sezioni del Mac + sezione del server) e con il server attivo (bot del Mac
   sopra, letti dal peer). Il clic vero su una riga non è stato provato (niente Accessibilità in questa sessione).
