@@ -68,6 +68,9 @@ struct TranscriptView: View {
     /// Tool groups the user opened, by their first call's id.
     @State private var openToolGroups: Set<String> = []
     @State private var find = ChatFind.shared
+    /// Scrolled far enough from the start / the end to offer a jump there.
+    @State private var canJumpUp = false
+    @State private var canJumpDown = false
 
     /// Whether a plugin is on for the open chat, so its turns are worked out.
     private var transcriptPlugins: Bool {
@@ -85,6 +88,7 @@ struct TranscriptView: View {
         ScrollViewReader { proxy in
         ScrollView {
             LazyVStack(alignment: .leading, spacing: 16) {
+                Color.clear.frame(height: 1).id(TranscriptView.topId)
                 if hiddenLocally > 0 || model.state.hasMore[threadId] == true {
                     Button(loadingOlder ? tr("Caricamento…") : tr("Carica messaggi precedenti")) {
                         if hiddenLocally > 0 {
@@ -144,6 +148,25 @@ struct TranscriptView: View {
         .defaultScrollAnchor(.bottom)
         .scrollContentBackground(.hidden)
         .animation(Theme.appear, value: messages.count)
+        .modifier(JumpTracking(up: $canJumpUp, down: $canJumpDown))
+        .overlay(alignment: .bottomTrailing) {
+            VStack(spacing: 8) {
+                if canJumpUp {
+                    JumpButton(symbol: "arrow.up", help: tr("Vai all'inizio della chat")) {
+                        Task { await scroll(proxy, to: TranscriptView.topId, anchor: .top) }
+                    }
+                }
+                if canJumpDown {
+                    JumpButton(symbol: "arrow.down", help: tr("Vai all'ultimo messaggio")) {
+                        Task { await scroll(proxy, to: TranscriptView.bottomId, anchor: .bottom) }
+                    }
+                }
+            }
+            .padding(.trailing, 20)
+            .padding(.bottom, 12)
+            .animation(Theme.quick, value: canJumpUp)
+            .animation(Theme.quick, value: canJumpDown)
+        }
         .task {
             // Opening a chat lands on its last message. The bottom anchor alone stops short
             // while the lazy rows above are still being measured, so the scroll is repeated
@@ -172,6 +195,7 @@ struct TranscriptView: View {
         }
     }
 
+    static let topId = "transcript-top"
     static let bottomId = "transcript-bottom"
 
     /// Scroll to the end a few times over the first half second, unless a search
@@ -181,6 +205,15 @@ struct TranscriptView: View {
             if pause > 0 { try? await Task.sleep(for: .milliseconds(pause)) }
             guard !Task.isCancelled, model.focusMessageId == nil, find.currentMatch == nil else { return }
             proxy.scrollTo(TranscriptView.bottomId, anchor: .bottom)
+        }
+    }
+
+    /// A jump button: the rows on the way are only estimated until drawn, so
+    /// one scroll can stop short of the end; a second and third finish it.
+    private func scroll(_ proxy: ScrollViewProxy, to id: String, anchor: UnitPoint) async {
+        for pause in [0, 60, 180] {
+            if pause > 0 { try? await Task.sleep(for: .milliseconds(pause)) }
+            proxy.scrollTo(id, anchor: anchor)
         }
     }
 
@@ -199,6 +232,60 @@ struct TranscriptView: View {
     private var isWorking: Bool {
         if let bot = model.selectedBot { return model.isWorkingHere(bot) }
         return model.selectedRoom?.busyBotId != nil
+    }
+}
+
+/// Whether the transcript is scrolled far enough from its start and from its
+/// end to offer a jump there: more than half a screen, at least 160 points.
+/// Needs macOS 15 to read the scroll position; on 14 the buttons stay hidden.
+private struct JumpTracking: ViewModifier {
+    @Binding var up: Bool
+    @Binding var down: Bool
+
+    private struct Distance: Equatable {
+        var up = false
+        var down = false
+    }
+
+    func body(content: Content) -> some View {
+        if #available(macOS 15, *) {
+            content.onScrollGeometryChange(for: Distance.self) { geometry in
+                let slack = max(160, geometry.containerSize.height / 2)
+                let visible = geometry.visibleRect
+                return Distance(up: visible.minY > slack, down: geometry.contentSize.height - visible.maxY > slack)
+            } action: { _, distance in
+                up = distance.up
+                down = distance.down
+            }
+        } else {
+            content
+        }
+    }
+}
+
+/// A round button floating over the transcript's bottom corner.
+private struct JumpButton: View {
+    let symbol: String
+    let help: String
+    let action: () -> Void
+    @State private var hovering = false
+
+    var body: some View {
+        Button(action: action) {
+            Image(systemName: symbol)
+                .font(.system(size: 13, weight: .semibold))
+                .foregroundStyle(hovering ? Theme.ink : Theme.secondary)
+                .frame(width: 32, height: 32)
+                .background(Circle().fill(hovering ? Theme.raisedHover : Theme.raised))
+                .overlay(Circle().stroke(Theme.hairline.opacity(0.6)))
+                .shadow(color: Theme.shadow.opacity(0.25), radius: 8, y: 3)
+                .contentShape(Circle())
+        }
+        .buttonStyle(.plain)
+        .onHover { hovering = $0 }
+        .help(help)
+        .accessibilityLabel(help)
+        .transition(.opacity.combined(with: .scale(scale: 0.85)))
     }
 }
 

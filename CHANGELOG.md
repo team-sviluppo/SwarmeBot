@@ -5,6 +5,10 @@ Before publishing a release, add a section with its exact version number.
 
 ## [Unreleased]
 
+### Chat
+
+- Two round buttons in the bottom corner of a chat jump to its start (↑) and to its latest message (↓). Each shows only when you are scrolled more than half a screen away from that end. Requires macOS 15 or later.
+
 ### Fixes
 
 - Reopening a chat lands on its last message again, instead of sometimes stopping short and leaving you to scroll down. Opening a chat also fetches its latest messages from the engine, so anything the live connection missed shows up.

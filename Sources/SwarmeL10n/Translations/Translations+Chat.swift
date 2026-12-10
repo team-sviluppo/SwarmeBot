@@ -64,6 +64,8 @@ extension Translations {
         "Canale": "Channel",
         "Canali": "Channels",
         "Carica messaggi precedenti": "Load earlier messages",
+        "Vai all'inizio della chat": "Go to the start of the chat",
+        "Vai all'ultimo messaggio": "Go to the latest message",
         "Caricamento…": "Loading…",
         "Cartella di lavoro": "Working folder",
         "Cartella di lavoro sul server": "Working folder on the server",
