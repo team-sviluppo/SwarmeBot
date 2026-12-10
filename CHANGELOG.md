@@ -3,21 +3,18 @@
 Release notes describe user-visible changes since the previous version and must always be written in English.
 Before publishing a release, add a section with its exact version number.
 
-## [Unreleased]
+## [0.7.6]
 
 ### Fixes
 
 - Reopening a chat lands on its last message again, instead of sometimes stopping short and leaving you to scroll down. Opening a chat also fetches its latest messages from the engine, so anything the live connection missed shows up.
+- Creating a webhook for a channel on a server whose engine is older than 0.7.4 now explains that the server's engine needs an update (Settings › Remote servers), instead of showing "botId: Invalid input: expected string, received undefined".
 
 ## [0.7.5]
 
 ### Sidebar
 
 - Channels created on a remote server now appear in the sidebar, under that server's bots. Click one to open it: the window switches to that server, as it does for its bots. The sidebar search finds them too, and a server's menu has a new "New channel on …" item.
-
-### Fixes
-
-- Creating a webhook for a channel on a server whose engine is older than 0.7.4 now explains that the server's engine needs an update (Settings › Remote servers), instead of showing "botId: Invalid input: expected string, received undefined".
 
 ## [0.7.4]
 
