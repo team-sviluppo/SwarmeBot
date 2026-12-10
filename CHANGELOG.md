@@ -3,11 +3,13 @@
 Release notes describe user-visible changes since the previous version and must always be written in English.
 Before publishing a release, add a section with its exact version number.
 
-## [0.7.6]
+## [Unreleased]
 
 ### Chat
 
 - Two round buttons in the bottom corner of a chat jump to its start (↑) and to its latest message (↓). Each shows only when you are scrolled more than half a screen away from that end. Requires macOS 15 or later.
+
+## [0.7.6]
 
 ### Fixes
 
