@@ -18,6 +18,8 @@ struct MarkdownText: View {
     let source: String
     /// Find in chat's marks for this reply (ChatFind.swift).
     @Environment(\.findHighlight) private var highlight
+    /// The names an `@` tags here, set apart in the reply.
+    @Environment(\.mentionNames) private var mentions
 
     var body: some View {
         let segments = Self.segments(Markdown.blocks(source))
@@ -32,7 +34,7 @@ struct MarkdownText: View {
                 let mark = starts.flatMap { highlight?.shifted(by: $0[item.offset]) }
                 switch item.element {
                 case let .prose(blocks):
-                    ProseText(blocks: blocks, highlight: mark)
+                    ProseText(blocks: blocks, mentions: mentions, highlight: mark)
                 case let .block(block):
                     view(for: block, highlight: mark)
                 }
@@ -88,7 +90,7 @@ struct MarkdownText: View {
             }
 
         case .paragraph, .heading, .bullet, .ordered, .quote:
-            ProseText(blocks: [block], highlight: highlight)
+            ProseText(blocks: [block], mentions: mentions, highlight: highlight)
         }
     }
 
@@ -150,10 +152,27 @@ struct MarkdownText: View {
     /// sent so far, not vanish until it closes the bracket.
     private func inline(_ text: String, highlight: FindHighlight?) -> Text {
         if let attributed = Self.parsed(text) {
-            return Text(FindText.marked(attributed, highlight))
+            return Text(FindText.marked(Self.tagged(attributed, mentions), highlight))
         }
-        guard highlight != nil else { return Text(text) }
-        return Text(FindText.marked(AttributedString(text), highlight))
+        guard highlight != nil || !mentions.isEmpty else { return Text(text) }
+        return Text(FindText.marked(Self.tagged(AttributedString(text), mentions), highlight))
+    }
+
+    /// `@Name` tags in bold on a light tint, the way a chat app sets them
+    /// apart: underlined bold is what a link looks like here.
+    private static func tagged(_ input: AttributedString, _ names: [String]) -> AttributedString {
+        guard !names.isEmpty else { return input }
+        var out = input
+        let plain = String(input.characters)
+        for range in BotTagging.ranges(in: plain, names: names) {
+            let lower = out.characters.index(out.startIndex, offsetBy: plain.distance(from: plain.startIndex, to: range.lowerBound))
+            let upper = out.characters.index(lower, offsetBy: plain.distance(from: range.lowerBound, to: range.upperBound))
+            for run in out[lower..<upper].runs {
+                out[run.range].inlinePresentationIntent = (run.inlinePresentationIntent ?? []).union(.stronglyEmphasized)
+            }
+            out[lower..<upper].backgroundColor = Color(nsColor: Theme.nsMentionTint)
+        }
+        return out
     }
 
     /// The characters a run of prose is laid out as; find counts in the same (tests).
@@ -184,6 +203,19 @@ struct MarkdownText: View {
             }
         }
         return out
+    }
+}
+
+private struct MentionNamesKey: EnvironmentKey {
+    static let defaultValue: [String] = []
+}
+
+extension EnvironmentValues {
+    /// Who an `@` can tag in the chat being drawn (a channel's members), for
+    /// replies to set the tags apart; empty where nobody is tagged.
+    var mentionNames: [String] {
+        get { self[MentionNamesKey.self] }
+        set { self[MentionNamesKey.self] = newValue }
     }
 }
 
@@ -275,6 +307,7 @@ private struct CodeBlock: View {
 /// and open through SwiftUI's `openURL`, which the reply's file links hook.
 private struct ProseText: NSViewRepresentable {
     let blocks: [MarkdownBlock]
+    var mentions: [String] = []
     var highlight: FindHighlight?
 
     func makeNSView(context: Context) -> ProseTextView {
@@ -300,7 +333,7 @@ private struct ProseText: NSViewRepresentable {
 
     func updateNSView(_ view: ProseTextView, context: Context) {
         context.coordinator.openURL = context.environment.openURL
-        view.show(blocks, highlight: highlight)
+        view.show(blocks, mentions: mentions, highlight: highlight)
     }
 
     func sizeThatFits(_ proposal: ProposedViewSize, nsView view: ProseTextView, context: Context) -> CGSize? {
@@ -327,19 +360,23 @@ private extension NSAttributedString.Key {
 
 private final class ProseTextView: NSTextView {
     private var blocks: [MarkdownBlock] = []
+    private var mentions: [String] = []
     private var highlight: FindHighlight?
     /// Sizes by proposed width; SwiftUI asks the same few widths many times.
     private var sizes: [CGFloat: CGSize] = [:]
 
-    func show(_ new: [MarkdownBlock], highlight newHighlight: FindHighlight?) {
-        guard new != blocks || newHighlight != highlight else { return }
+    func show(_ new: [MarkdownBlock], mentions newMentions: [String] = [], highlight newHighlight: FindHighlight?) {
+        guard new != blocks || newMentions != mentions || newHighlight != highlight else { return }
         let current = newHighlight?.current
         let moved = current != nil && (current != highlight?.current || newHighlight?.query != highlight?.query)
-        if new != blocks { sizes = [:] }
+        // a tag in bold is wider: a new name list measures again too
+        if new != blocks || newMentions != mentions { sizes = [:] }
         blocks = new
+        mentions = newMentions
         highlight = newHighlight
         // the marks only colour characters: the sizes measured still hold
         let text = NSMutableAttributedString(attributedString: Self.render(new))
+        Self.tag(text, names: newMentions)
         if let newHighlight {
             for (index, range) in FindText.ranges(of: newHighlight.query, in: text.string).enumerated() {
                 let span = NSRange(range, in: text.string)
@@ -442,6 +479,20 @@ private final class ProseTextView: NSTextView {
             out.append(piece)
         }
         return out
+    }
+
+    /// `@Name` tags in bold, keeping each run's size, on a light tint.
+    private static func tag(_ text: NSMutableAttributedString, names: [String]) {
+        guard !names.isEmpty else { return }
+        let string = text.string
+        for range in BotTagging.ranges(in: string, names: names) {
+            let span = NSRange(range, in: string)
+            text.enumerateAttribute(.font, in: span) { value, run, _ in
+                guard let font = value as? NSFont else { return }
+                text.addAttribute(.font, value: NSFontManager.shared.convert(font, toHaveTrait: .boldFontMask), range: run)
+            }
+            text.addAttribute(.backgroundColor, value: Theme.nsMentionTint, range: span)
+        }
     }
 
     /// The marker right-aligned in a 14 pt column, the text 6 pt after it,
