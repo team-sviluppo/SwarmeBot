@@ -3,6 +3,12 @@
 Release notes describe user-visible changes since the previous version and must always be written in English.
 Before publishing a release, add a section with its exact version number.
 
+## [0.7.8]
+
+### Channels
+
+- When a bot tags a teammate in a channel (@Kermit, @everyone), the tag now stands out in bold on a light highlight, so you can see at a glance who is being called in. Email addresses and names that only start like a member's are left as they are.
+
 ## [0.7.7]
 
 ### Chat
