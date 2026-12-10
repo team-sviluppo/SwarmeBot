@@ -3,6 +3,12 @@
 Release notes describe user-visible changes since the previous version and must always be written in English.
 Before publishing a release, add a section with its exact version number.
 
+## [Unreleased]
+
+### Fixes
+
+- Reopening a chat lands on its last message again, instead of sometimes stopping short and leaving you to scroll down. Opening a chat also fetches its latest messages from the engine, so anything the live connection missed shows up.
+
 ## [0.7.5]
 
 ### Sidebar
