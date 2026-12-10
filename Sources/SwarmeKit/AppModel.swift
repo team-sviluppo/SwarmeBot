@@ -489,6 +489,17 @@ public final class AppModel {
         }
     }
 
+    /// Opening a chat: fetch its newest page, so whatever the stream missed shows up.
+    /// Quiet on failure: the transcript already held stays on screen.
+    /// Returns whether it added anything.
+    @discardableResult
+    public func refreshLatest(threadId: String) async -> Bool {
+        guard let client, let page = try? await client.messages(threadId: threadId, limit: 50),
+              state.fill(page, intoThread: threadId) else { return false }
+        stateDidChange()
+        return true
+    }
+
     public func search(_ query: String) async -> [SearchHit] {
         guard let client, !query.trimmingCharacters(in: .whitespaces).isEmpty else { return [] }
         return (try? await client.search(query)) ?? []

@@ -133,6 +133,7 @@ struct TranscriptView: View {
                     }
                 }
                 LiveTail(threadId: threadId, working: isWorking)
+                Color.clear.frame(height: 1).id(TranscriptView.bottomId)
             }
             .padding(.bottom, 16)
             .frame(maxWidth: Theme.transcriptMaxWidth)
@@ -143,6 +144,15 @@ struct TranscriptView: View {
         .defaultScrollAnchor(.bottom)
         .scrollContentBackground(.hidden)
         .animation(Theme.appear, value: messages.count)
+        .task {
+            // Opening a chat lands on its last message. The bottom anchor alone stops short
+            // while the lazy rows above are still being measured, so the scroll is repeated
+            // until they settle, and once more if the engine had messages the stream missed.
+            guard model.focusMessageId == nil else { return }
+            let refresh = Task { await model.refreshLatest(threadId: threadId) }
+            await snapToBottom(proxy)
+            if await refresh.value { await snapToBottom(proxy) }
+        }
         .onChange(of: model.focusMessageId, initial: true) { _, id in
             guard let id else { return }
             reveal(id, in: all)
@@ -159,6 +169,18 @@ struct TranscriptView: View {
             proxy.scrollTo(id, anchor: .center)
         }
         }
+        }
+    }
+
+    static let bottomId = "transcript-bottom"
+
+    /// Scroll to the end a few times over the first half second, unless a search
+    /// hit or a find match has taken the view somewhere else meanwhile.
+    private func snapToBottom(_ proxy: ScrollViewProxy) async {
+        for pause in [0, 50, 120, 250, 500] {
+            if pause > 0 { try? await Task.sleep(for: .milliseconds(pause)) }
+            guard !Task.isCancelled, model.focusMessageId == nil, find.currentMatch == nil else { return }
+            proxy.scrollTo(TranscriptView.bottomId, anchor: .bottom)
         }
     }
 

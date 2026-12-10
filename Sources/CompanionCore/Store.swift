@@ -174,6 +174,28 @@ public struct CompanionState: Sendable {
         if let more = page.hasMore { hasMore[threadId] = more }
     }
 
+    /// The newest page, fetched when a chat opens: add what the stream missed
+    /// and keep what is already held (a frame folded while the page was in
+    /// flight is newer than the page). A bot's leaf follows the messages that
+    /// continue it, as the `message` frames would have moved it.
+    /// Returns whether anything changed.
+    @discardableResult
+    public mutating func fill(_ page: ThreadPage, intoThread threadId: String) -> Bool {
+        let existing = messages[threadId] ?? []
+        let known = Set(existing.map(\.id))
+        let missing = page.messages.filter { !known.contains($0.id) }
+        guard !missing.isEmpty else { return false }
+        messages[threadId] = (existing + missing).sorted {
+            $0.at == $1.at ? $0.id < $1.id : $0.at < $1.at
+        }
+        if existing.isEmpty, let more = page.hasMore { hasMore[threadId] = more }
+        if let index = bots.firstIndex(where: { $0.threadId == threadId }), var leaf = bots[index].activeLeafId {
+            while let next = missing.last(where: { $0.parentId == leaf }) { leaf = next.id }
+            bots[index].activeLeafId = leaf
+        }
+        return true
+    }
+
     /// User-message alternatives created by edit-and-retry, oldest first.
     public func versions(of message: Message, inThread threadId: String) -> [Message] {
         guard message.role == .user, message.kind == .text else { return [] }

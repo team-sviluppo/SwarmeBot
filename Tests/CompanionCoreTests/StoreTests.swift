@@ -86,6 +86,30 @@ final class StoreTests: XCTestCase {
         XCTAssertEqual(state.hasMore["t1"], true)
     }
 
+    func testReopeningAChatAddsWhatTheStreamMissedAndKeepsWhatItHolds() throws {
+        var state = try hydrated()
+        let bot = try XCTUnwrap(state.bots.first)
+        var held = message("held", at: 10, text: "patched live")
+        held.parentId = nil
+        state.messages[bot.threadId] = [held]
+        state.apply(.thread(threadId: bot.threadId, activeLeafId: "held"))
+        state.hasMore[bot.threadId] = false
+
+        var stale = message("held", at: 10, text: "older copy")
+        stale.parentId = nil
+        var missed = message("missed", at: 11)
+        missed.parentId = "held"
+        var after = message("after", at: 12)
+        after.parentId = "missed"
+        XCTAssertTrue(state.fill(ThreadPage(messages: [stale, missed, after], hasMore: true), intoThread: bot.threadId))
+
+        XCTAssertEqual(state.transcript(forThread: bot.threadId).map(\.id), ["held", "missed", "after"])
+        XCTAssertEqual(state.transcript(forThread: bot.threadId).first?.text, "patched live", "a held message is newer than the page")
+        XCTAssertEqual(state.hasMore[bot.threadId], false, "the page does not know what is held above it")
+        XCTAssertEqual(state.visibleTranscript(forThread: bot.threadId).map(\.id), ["held", "missed", "after"])
+        XCTAssertFalse(state.fill(ThreadPage(messages: [missed], hasMore: true), intoThread: bot.threadId))
+    }
+
     // MARK: - Bots
 
     func testABotFrameMergesRatherThanWipingTheTranscript() throws {
