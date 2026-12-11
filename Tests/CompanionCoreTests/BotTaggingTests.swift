@@ -20,6 +20,15 @@ final class BotTaggingTests: XCTestCase {
         XCTAssertEqual(BotTagging.mentioned(in: "ciao @luca, e @Ada?", among: all).map(\.tagId), ["a", "c"])
     }
 
+    func testRangesCoverEachTagWithItsAt() {
+        let text = "@Kermit, ho visto. Chiedi a @wazuh helper e @Luca Rossi; non a x@Ada né @Adam"
+        let names = ["Kermit", "Wazuh Helper", "Luca", "Luca Rossi", "Ada"]
+        XCTAssertEqual(BotTagging.ranges(in: text, names: names).map { String(text[$0]) },
+                       ["@Kermit", "@wazuh helper", "@Luca Rossi"])
+        XCTAssertTrue(BotTagging.ranges(in: text, names: []).isEmpty)
+        XCTAssertTrue(BotTagging.ranges(in: "@ ", names: [" "]).isEmpty)
+    }
+
     func testEmailAddressesAndPartialNamesAreNoTags() {
         XCTAssertTrue(BotTagging.mentioned(in: "scrivi a ada@example.com", among: all).isEmpty)
         XCTAssertTrue(BotTagging.mentioned(in: "@Adam sei qui?", among: all).isEmpty)

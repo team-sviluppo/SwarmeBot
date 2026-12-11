@@ -20,6 +20,8 @@ public enum Theme {
     /// Quotes and h6 in a bot reply, and the bar beside a quote.
     public static let nsInkSoft = NSColor.dynamic(dark: "#FCFCFC", darkAlpha: 0.85, light: "#18181B", lightAlpha: 0.85)
     public static let nsQuoteBar = NSColor.dynamic(dark: "#FCFCFC", darkAlpha: 0.45, light: "#18181B", lightAlpha: 0.45)
+    /// Behind an `@Name` tag in a reply: ink, faint, so it reads on any bot's bubble.
+    public static let nsMentionTint = NSColor.dynamic(dark: "#FCFCFC", darkAlpha: 0.22, light: "#18181B", lightAlpha: 0.12)
     public static let nsAccent = NSColor.dynamic(dark: "#1084FE", light: "#0A74E6")
 
     public static let app = Color(dark: "#070707", light: "#FFFFFF")

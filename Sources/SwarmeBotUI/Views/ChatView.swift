@@ -77,6 +77,13 @@ struct TranscriptView: View {
         PluginHost.shared.hasActive(for: ChatContext(model: model, bot: model.selectedBot, room: model.selectedRoom, threadId: threadId, isBusy: false))
     }
 
+    /// In a channel, the names a reply's `@` tags: its bots, its guests from
+    /// servers and `everyone`, which the engine also reads as a tag.
+    private var mentionNames: [String] {
+        guard let room = model.selectedRoom else { return [] }
+        return room.memberIds.compactMap { model.state.bot($0)?.name } + (room.guests ?? []).map(\.name) + ["everyone"]
+    }
+
     var body: some View {
         let all = model.state.chatMessages(model.visibleTranscript(threadId), forThread: threadId)
         let messages = Array(all.suffix(window))
@@ -144,6 +151,7 @@ struct TranscriptView: View {
             .padding(.horizontal, 20)
             .frame(maxWidth: .infinity)
             .environment(\.transcriptColumn, column)
+            .environment(\.mentionNames, mentionNames)
         }
         .defaultScrollAnchor(.bottom)
         .scrollContentBackground(.hidden)

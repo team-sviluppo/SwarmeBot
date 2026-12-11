@@ -21,6 +21,7 @@ struct ChatView: View {
     @State private var showChats = false
     @State private var deletingRoom = false
     @State private var savingToolVisibility = false
+    @State private var pickingModel = false
     @Environment(\.dismiss) private var dismiss
     @Environment(\.scenePhase) private var scenePhase
 
@@ -62,6 +63,15 @@ struct ChatView: View {
                     if let bot {
                         Button(tr("Nuova chat"), systemImage: "square.and.pencil") { Task { await session.newChat(bot.id) } }
                         Button(tr("Chat precedenti"), systemImage: "clock.arrow.circlepath") { showChats = true }
+                        Button { pickingModel = true } label: {
+                            Label {
+                                Text(tr("Modello"))
+                                Text(verbatim: session.modelLabel(for: bot))
+                            } icon: {
+                                Image(systemName: "cpu")
+                            }
+                        }
+                        .disabled(!session.isLive)
                         Toggle(tr("Mostra gli strumenti in chat"), isOn: Binding(
                             get: { bot.showsToolCalls },
                             set: { show in
@@ -101,6 +111,9 @@ struct ChatView: View {
                            onOpen: { id in Task { await session.openChat(bot.id, threadId: id) } },
                            onDelete: { id in Task { await session.deleteChat(bot.id, threadId: id) } })
             }
+        }
+        .sheet(isPresented: $pickingModel) {
+            if let bot { ModelPickerSheet(session: session, botId: bot.id) }
         }
         .alert(tr("Errore"), isPresented: Binding(
             get: { session.lastError != nil },

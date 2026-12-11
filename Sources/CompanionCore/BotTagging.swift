@@ -49,21 +49,40 @@ public enum BotTagging {
                 return preferred.contains($0.tagId) && !preferred.contains($1.tagId)
             }
         var found: [T] = []
+        scan(text, names: named.map(\.tagName)) { offset, _ in
+            let candidate = named[offset]
+            if !found.contains(where: { $0.tagName.caseInsensitiveCompare(candidate.tagName) == .orderedSame }) { found.append(candidate) }
+        }
+        return found
+    }
+
+    /// Where `@Name` tags one of `names` in `text`, the `@` included, by the
+    /// rules of `mentioned`: for a transcript to set the tags apart.
+    public static func ranges(in text: String, names: [String]) -> [Range<String.Index>] {
+        let named = names.filter { !$0.trimmingCharacters(in: .whitespaces).isEmpty }.sorted { $0.count > $1.count }
+        var out: [Range<String.Index>] = []
+        scan(text, names: named) { _, range in out.append(range) }
+        return out
+    }
+
+    /// Calls `found` with the index in `names` (longest first) and the range,
+    /// `@` included, of each tag in `text`.
+    private static func scan(_ text: String, names: [String], found: (Int, Range<String.Index>) -> Void) {
+        guard !names.isEmpty else { return }
         var index = text.startIndex
         while index < text.endIndex {
             let here = index
             index = text.index(after: index)
             guard text[here] == "@", here == text.startIndex || text[text.index(before: here)].isWhitespace else { continue }
             let rest = text[index...]
-            for candidate in named {
-                guard let range = rest.range(of: candidate.tagName, options: [.caseInsensitive, .anchored]) else { continue }
+            for (offset, name) in names.enumerated() {
+                guard let range = rest.range(of: name, options: [.caseInsensitive, .anchored]) else { continue }
                 if range.upperBound < text.endIndex, text[range.upperBound].isLetter || text[range.upperBound].isNumber { continue }
-                if !found.contains(where: { $0.tagName.caseInsensitiveCompare(candidate.tagName) == .orderedSame }) { found.append(candidate) }
+                found(offset, here..<range.upperBound)
                 index = range.upperBound
                 break
             }
         }
-        return found
     }
 
     /// The name being typed after a trailing `@` ("" right after it), nil when
