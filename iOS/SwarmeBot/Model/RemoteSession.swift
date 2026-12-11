@@ -39,6 +39,8 @@ final class RemoteSession: Identifiable {
     /// When the shown fleet was saved, while it is the cached one.
     private(set) var cachedAt: Date?
     var lastError: String?
+    /// The engines and their models, for the model picker: loaded on demand.
+    private(set) var instances: [Instance] = []
 
     @ObservationIgnored private let client: CompanionClient?
     @ObservationIgnored private var streamTask: Task<Void, Never>?
@@ -184,6 +186,34 @@ final class RemoteSession: Identifiable {
     func setShowToolCalls(_ botId: String, _ show: Bool) async {
         await perform { client in
             let bot = try await client.patchBot(botId, BotPatch(showToolCalls: show))
+            self.state.apply(.bot(bot))
+        }
+    }
+
+    /// The engine probes every CLI and catalog: slow, so only when the picker
+    /// opens. The failure goes back to the picker, which is on screen.
+    func refreshInstances() async -> String? {
+        guard let client else { return nil }
+        do {
+            instances = try await client.instances()
+            return nil
+        } catch {
+            if (error as? APIError)?.isUnauthorized == true { status = .unpaired }
+            return error.localizedDescription
+        }
+    }
+
+    /// The label of a bot's model, as its engine names it.
+    func modelLabel(for bot: Bot) -> String {
+        let selection = bot.modelSelection
+        let option = instances.first { $0.instanceId == selection.instanceId }?.models.options.first { $0.id == selection.model }
+        return option?.label ?? (selection.model.isEmpty ? tr("Nessun modello") : selection.model)
+    }
+
+    /// Shared with the Mac: the bot's next turns run on this model.
+    func setModel(_ botId: String, _ selection: ModelSelection) async {
+        await perform { client in
+            let bot = try await client.patchBot(botId, BotPatch(modelSelection: selection))
             self.state.apply(.bot(bot))
         }
     }
