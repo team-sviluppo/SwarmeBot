@@ -40,6 +40,10 @@ if argv[:2] == ["auth", "status"]:
     sys.exit(0)
 
 line = sys.stdin.readline()
+if '"control_request"' in line:  # the model list, asked for before any turn
+    models = json.loads(os.environ.get("FAKE_CLAUDE_MODELS", "[]"))
+    out({"type": "control_response", "response": {"subtype": "success", "request_id": "models", "response": {"models": models}}})
+    sys.exit(0)
 prompt = json.loads(line)["message"]["content"] if line.strip() else ""
 session = after("--resume") or after("--session-id") or "fake-session"
 

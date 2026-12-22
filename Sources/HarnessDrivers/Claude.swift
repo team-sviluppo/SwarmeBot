@@ -63,11 +63,11 @@ public struct ClaudeConfig: Equatable, Sendable {
 // MARK: - Catalog
 
 public enum ClaudeCatalog {
-    public static let staticModels = ModelCatalog(default: "claude-sonnet-5", options: [
-        ModelOption(id: "claude-fable-5", label: "Claude Fable 5"),
-        ModelOption(id: "claude-opus-5", label: "Claude Opus 5"),
-        ModelOption(id: "claude-sonnet-5", label: "Claude Sonnet 5"),
-        ModelOption(id: "claude-haiku-4-5", label: "Claude Haiku 4.5"),
+    public static let staticModels = ModelCatalog(default: "claude-sonnet-5-6", options: [
+        ModelOption(id: "claude-fable-5-2", label: "Claude Fable 5.2"),
+        ModelOption(id: "claude-opus-5-6", label: "Claude Opus 5.6"),
+        ModelOption(id: "claude-sonnet-5-6", label: "Claude Sonnet 5.6"),
+        ModelOption(id: "claude-haiku-5-5", label: "Claude Haiku 5.5"),
     ])
 
     static func isModelId(_ id: String) -> Bool {
@@ -112,6 +112,64 @@ public enum ClaudeCatalog {
         return ModelCatalog(default: staticModels.default, options: options)
     }
 
+    /// The `models` of the CLI's `initialize` reply: what this account may
+    /// pick, verified-only models (Mythos) included. Current models lead, then
+    /// Mythos, then the older ones the CLI marks `overflow`.
+    static func fromInitialize(_ rows: [JSON]) -> ModelCatalog? {
+        var ranked: [[ModelOption]] = [[], [], []]
+        var seen = Set<String>()
+        var preferred: String?
+        for row in rows {
+            let value = row["value"]?.string
+            // "default" only repeats another row
+            guard value != "default", let resolved = row["resolvedModel"]?.string ?? value, resolved.hasPrefix("claude-"), isModelId(resolved) else { continue }
+            // dated snapshots answer to the short id bots already store
+            let id = resolved.replacingOccurrences(of: #"-\d{8}$"#, with: "", options: .regularExpression)
+            guard seen.insert(id).inserted else { continue }
+            let name = row["displayName"]?.string?.trimmingCharacters(in: .whitespaces) ?? ""
+            var option = ModelOption(id: id, label: name.isEmpty ? id : name.hasPrefix("Claude") ? name : "Claude \(name)")
+            // absent: the driver's levels stay, so an effort already saved on a bot is not refused
+            if let levels = row["supportedEffortLevels"]?.array?.compactMap(\.string).filter({ isEffortLevel($0) }), !levels.isEmpty {
+                option.effortLevels = levels
+            }
+            if value == "sonnet" { preferred = id }
+            ranked[id.contains("mythos") ? 1 : row["overflow"]?.bool == true ? 2 : 0].append(option)
+        }
+        let options = ranked.flatMap { $0 }
+        guard let first = options.first else { return nil }
+        return ModelCatalog(default: preferred ?? first.id, options: options)
+    }
+
+    /// Asks the installed CLI for its models over stream-json, as the Agent SDK
+    /// does. No prompt is sent, so nothing is billed; no settings are loaded,
+    /// so the user's hooks do not run.
+    @MainActor
+    static func fromControl(cli: String, env: [String: String], timeout: TimeInterval = 5) async -> ModelCatalog? {
+        let args = ["-p", "--input-format", "stream-json", "--output-format", "stream-json", "--verbose",
+                    "--strict-mcp-config", "--setting-sources", ""]
+        guard let process = try? CLIProcess(cli: cli, args: args, cwd: NSHomeDirectory(), environment: env) else { return nil }
+        return await withCheckedContinuation { continuation in
+            var finished = false
+            let finish: (ModelCatalog?) -> Void = { catalog in
+                guard !finished else { return }
+                finished = true
+                process.killTree()
+                continuation.resume(returning: catalog)
+            }
+            process.onLine = { line in
+                guard !finished, let message = try? JSON.parse(line), message["type"]?.string == "control_response" else { return }
+                finish(fromInitialize(message["response"]?["response"]?["models"]?.array ?? []))
+            }
+            process.onClose = { _ in finish(nil) }
+            process.start()
+            process.write(#"{"type":"control_request","request_id":"models","request":{"subtype":"initialize"}}"# + "\n")
+            Task { @MainActor in
+                try? await Task.sleep(nanoseconds: UInt64(timeout * 1_000_000_000))
+                finish(nil)
+            }
+        }
+    }
+
     static let families = ["fable", "opus", "sonnet", "haiku"]
 
     static func family(ofKey key: String) -> String? {
@@ -139,6 +197,8 @@ public enum ClaudeCatalog {
 
     /// `readLatestClaudeModelsFromBinary`: the newest first-party row per
     /// family, from the catalog baked into the installed `claude` binary.
+    /// Only for CLIs that do not list their models over `initialize`: newer
+    /// builds compile the catalog to bytecode and nothing is found here.
     public static func fromBinary(_ data: Data) -> [ModelOption]? {
         guard let at = data.range(of: Data(#"FABLE_ID:"claude-"#.utf8)) else { return nil }
         let slice = String(decoding: data[at.lowerBound..<min(at.lowerBound + 1500, data.endIndex)], as: UTF8.self)
@@ -180,11 +240,12 @@ public enum ClaudeCatalog {
     }
 
     /// `withCliModels`: the CLI's own rows lead; custom extras follow.
-    public static func withCliModels(_ catalog: ModelCatalog, _ cliModels: [ModelOption]?) -> ModelCatalog {
+    public static func withCliModels(_ catalog: ModelCatalog, _ cliModels: [ModelOption]?, default preferred: String? = nil) -> ModelCatalog {
         guard let cliModels, !cliModels.isEmpty else { return catalog }
         let seen = Set(cliModels.map(\.id))
         let options = cliModels + catalog.options.filter { $0.custom == true && !seen.contains($0.id) }
-        return ModelCatalog(default: options.contains { $0.id == catalog.default } ? catalog.default : options[0].id, options: options)
+        let fallback = preferred ?? catalog.default
+        return ModelCatalog(default: options.contains { $0.id == fallback } ? fallback : options[0].id, options: options)
     }
 }
 
@@ -222,6 +283,7 @@ final class ClaudeInstance: ProviderInstance, ProviderAdapter {
         var stop: () -> Void
     }
     private var active: [ThreadID: Turn] = [:]
+    private var cliCatalog: (catalog: ModelCatalog?, readAt: Date)?
 
     init(input: DriverCreateInput) throws {
         instanceId = input.instanceId
@@ -251,7 +313,15 @@ final class ClaudeInstance: ProviderInstance, ProviderAdapter {
     // MARK: Catalog and health
 
     func refreshModels() async {
-        let resolved = ClaudeCatalog.withCliModels(ClaudeCatalog.fromSettings(environment), ClaudeCatalog.fromInstalledCli(config.cli))
+        // every opening of a picker asks: one CLI launch a minute is enough,
+        // and a new login still shows up quickly
+        if cliCatalog.map({ Date().timeIntervalSince($0.readAt) > 60 }) ?? true {
+            let live = await ClaudeCatalog.fromControl(cli: config.cli, env: Self.environment(model: nil, source: environment))
+            cliCatalog = (live, Date())
+        }
+        let live = cliCatalog?.catalog
+        let resolved = ClaudeCatalog.withCliModels(ClaudeCatalog.fromSettings(environment),
+                                                   live?.options ?? ClaudeCatalog.fromInstalledCli(config.cli), default: live?.default)
         if !resolved.options.isEmpty { models = resolved }
     }
 

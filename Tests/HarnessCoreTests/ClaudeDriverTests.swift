@@ -171,10 +171,10 @@ final class ClaudeCatalogTests: XCTestCase {
         let dir = FileManager.default.temporaryDirectory.appendingPathComponent("cc-\(UUID().uuidString.prefix(6))")
         try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
         defer { try? FileManager.default.removeItem(at: dir) }
-        try Data(#"{"availableModels":["claude-opus-5","my-proxy/model","bad id!"],"customModels":[{"id":"x-1","name":"X One","effortLevels":["low","high"]}],"model":"y-2"}"#.utf8)
+        try Data(#"{"availableModels":["claude-opus-5-6","my-proxy/model","bad id!"],"customModels":[{"id":"x-1","name":"X One","effortLevels":["low","high"]}],"model":"y-2"}"#.utf8)
             .write(to: dir.appendingPathComponent("settings.json"))
         let catalog = ClaudeCatalog.fromSettings(["CLAUDE_CONFIG_DIR": dir.path])
-        XCTAssertEqual(catalog.options.map(\.id), ["claude-fable-5", "claude-opus-5", "claude-sonnet-5", "claude-haiku-4-5", "my-proxy/model", "x-1", "y-2"])
+        XCTAssertEqual(catalog.options.map(\.id), ["claude-fable-5-2", "claude-opus-5-6", "claude-sonnet-5-6", "claude-haiku-5-5", "my-proxy/model", "x-1", "y-2"])
         XCTAssertEqual(catalog.options[5].label, "X One")
         XCTAssertEqual(catalog.options[5].effortLevels, ["low", "high"])
         XCTAssertEqual(catalog.options[5].custom, true)
@@ -188,6 +188,39 @@ final class ClaudeCatalogTests: XCTestCase {
         )
         XCTAssertEqual(merged.options.map(\.id), ["claude-sonnet-5-5", "mine"])
         XCTAssertEqual(merged.default, "claude-sonnet-5-5")
+    }
+
+    private static let initializeRows = #"""
+    [{"value":"default","resolvedModel":"claude-opus-5-6","displayName":"Default (recommended)"},
+     {"value":"opus","resolvedModel":"claude-opus-5-6","displayName":"Opus 5.6","supportedEffortLevels":["low","high"]},
+     {"value":"sonnet","resolvedModel":"claude-sonnet-5-6","displayName":"Sonnet 5.6"},
+     {"value":"claude-haiku-4-5-20251001","resolvedModel":"claude-haiku-4-5-20251001","displayName":"Haiku 4.5","overflow":true},
+     {"value":"claude-mythos-5-2","resolvedModel":"claude-mythos-5-2","displayName":"Mythos 5.2","overflow":true}]
+    """#
+
+    func testTheAccountsModelsComeFromTheCli() throws {
+        let catalog = try XCTUnwrap(ClaudeCatalog.fromInitialize(JSON.parse(Self.initializeRows).array ?? []))
+        XCTAssertEqual(catalog.options.map(\.id), ["claude-opus-5-6", "claude-sonnet-5-6", "claude-mythos-5-2", "claude-haiku-4-5"])
+        XCTAssertEqual(catalog.options.map(\.label), ["Claude Opus 5.6", "Claude Sonnet 5.6", "Claude Mythos 5.2", "Claude Haiku 4.5"])
+        XCTAssertEqual(catalog.options[0].effortLevels, ["low", "high"])
+        XCTAssertNil(catalog.options[3].effortLevels, "a saved effort must not start failing")
+        XCTAssertEqual(catalog.default, "claude-sonnet-5-6")
+        XCTAssertNil(ClaudeCatalog.fromInitialize([["value": "default"], ["value": "opus"]]), "an old CLI names no real id")
+    }
+
+    @MainActor
+    func testTheInstanceListsWhatTheCliDeclares() async throws {
+        let fake = URL(fileURLWithPath: #filePath).deletingLastPathComponent().appendingPathComponent("../../parity/fake_claude.py").standardized.path
+        var env = ProcessInfo.processInfo.environment
+        env["CLAUDE_CONFIG_DIR"] = temporaryPaths().root.path
+        env["FAKE_CLAUDE_MODELS"] = Self.initializeRows.replacingOccurrences(of: "\n", with: " ")
+        let listed = try ClaudeInstance(input: DriverCreateInput(instanceId: "claude", displayName: nil, environment: env, enabled: true, config: ["cli": .string(fake)]))
+        await listed.refreshModels()
+        XCTAssertTrue(listed.models.options.contains { $0.id == "claude-mythos-5-2" })
+        env["FAKE_CLAUDE_MODELS"] = nil
+        let silent = try ClaudeInstance(input: DriverCreateInput(instanceId: "claude", displayName: nil, environment: env, enabled: true, config: ["cli": .string(fake)]))
+        await silent.refreshModels()
+        XCTAssertEqual(silent.models.options.map(\.id), ClaudeCatalog.staticModels.options.map(\.id), "no answer: the built-in list, without Mythos")
     }
 
     func testConfigDecoding() throws {

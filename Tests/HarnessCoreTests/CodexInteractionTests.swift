@@ -72,6 +72,49 @@ final class CodexInteractionTests: XCTestCase {
         await instance.dispose()
     }
 
+    func testDaybreakRowsFollowTheAccountAndReachEveryTurn() async throws {
+        let root = temporaryPaths().root
+        try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
+        let log = root.appendingPathComponent("record.jsonl")
+        var env = ProcessInfo.processInfo.environment
+        env["FAKE_CODEX_STATE"] = root.appendingPathComponent("state").path
+        env["CODEX_HOME"] = root.path
+        env["FAKE_CODEX_DAYBREAK"] = "1"
+        env["FAKE_CODEX_RECORD"] = log.path
+        let fake = URL(fileURLWithPath: #filePath).deletingLastPathComponent().appendingPathComponent("../../parity/fake_codex.py").standardized.path
+        let instance = CodexInstance(input: DriverCreateInput(instanceId: "codex", displayName: nil, environment: env, enabled: true, config: ["cli": .string(fake)]))
+        await instance.refreshModels()
+        let options = instance.models.options.filter { $0.custom != true }
+        XCTAssertEqual(options.map(\.id), ["gpt-fake-1", "gpt-fake-2", "gpt-blue", "gpt-blue@daybreak-blue", "gpt-plain", "gpt-locked", "gpt-cyber@daybreak-red"])
+        XCTAssertEqual(options[3].label, "GPT Blue · Daybreak Blue")
+
+        // the same thread goes to Daybreak, back to standard, then to a model with no programs
+        for (index, model) in ["gpt-blue@daybreak-blue", "gpt-blue", "gpt-plain"].enumerated() {
+            _ = try await instance.sendTurn(SendTurnInput(threadId: "t", text: "ciao", model: model, resumeCursor: index == 0 ? nil : "th-1"))
+            for _ in 0..<250 where instance.hasSession(threadId: "t") { try await Task.sleep(nanoseconds: 20_000_000) }
+        }
+        let turns = try String(contentsOf: log, encoding: .utf8).split(separator: "\n").map { try JSON.parse(String($0)) }
+        XCTAssertEqual(turns.count, 3)
+        guard turns.count == 3 else { await instance.dispose(); return }
+        XCTAssertEqual(turns[0]["start"]?["model"]?.string, "gpt-blue", "the suffix never reaches OpenAI")
+        XCTAssertEqual(turns[0]["start"]?["modelProvider"]?.string, "openai")
+        XCTAssertEqual(turns.map { $0["turn"]?["cyberAccessProgram"]?.string }, ["daybreakBlue", "standard", nil])
+        XCTAssertEqual(turns.map { $0["experimental"]?.bool }, [true, true, false])
+        XCTAssertEqual(turns[1]["resume"]?["model"]?.string, "gpt-blue")
+        XCTAssertEqual(turns[2]["resume"]?["model"]?.string, "gpt-plain", "a new pick applies to a chat already started")
+        await instance.dispose()
+    }
+
+    func testAReroutedModelIsSaid() async throws {
+        let instance = instance()
+        var messages: [String] = []
+        instance.onEvent { if case let .runtimeError(message, _) = $0.body { messages.append(message) } }
+        _ = try await instance.sendTurn(SendTurnInput(threadId: "t", text: "REROUTED"))
+        for _ in 0..<100 where instance.hasSession(threadId: "t") { try await Task.sleep(nanoseconds: 20_000_000) }
+        XCTAssertEqual(messages, ["OpenAI answered with gpt-fake-2 instead of gpt-fake-1 (high-risk cyber activity)"])
+        await instance.dispose()
+    }
+
     func testClaudeContextWindowUsesTheActualModelAndRejectsUnknownLimits() {
         let result: JSON = ["modelUsage": ["main": ["contextWindow": 200_000], "helper": ["contextWindow": 100_000]]]
         XCTAssertEqual(ClaudeInstance.contextWindow(result, model: "main"), 200_000)

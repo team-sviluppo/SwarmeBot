@@ -9,6 +9,8 @@ execCommandApproval (VECCHIO), item/tool/requestUserInput (DOMANDA),
 CONNETTORE <server> <text> (`echo` through a `-c mcp_servers.*` server). LENTO
 streams slowly; an interrupt kills the process. FAKE_CODEX_RECORD gets one
 line per turn with argv, thread/start params and turn/start params.
+FAKE_CODEX_DAYBREAK=1 adds models with access programs, and records the
+thread/resume params; REROUTED moves the turn to another model.
 """
 import json
 import os
@@ -143,6 +145,10 @@ def run_turn(params):
     elif "MCP_FAILURE" in text:
         note("mcpServer/startupStatus/updated", {"threadId": params["threadId"], "name": "fake", "status": "failed", "error": "tools/list timed out"})
         message("Connector startup failed", [])
+    elif "REROUTED" in text:
+        note("model/rerouted", {"threadId": params["threadId"], "turnId": "t1", "fromModel": "gpt-fake-1",
+                                "toModel": "gpt-fake-2", "reason": "highRiskCyberActivity"})
+        message("Rerouted test", [])
     elif "RUNTIME_WARNINGS" in text:
         note("configWarning", {"summary": "Sandbox prerequisite missing", "details": "Using the bundled runtime"})
         note("warning", {"threadId": "unrelated-thread", "message": "Unrelated warning"})
@@ -188,6 +194,8 @@ def handle(msg):
     result = {}
     if method == "initialize":
         result = {"userAgent": "fake"}
+        if os.environ.get("FAKE_CODEX_DAYBREAK"):
+            record["experimental"] = (msg["params"].get("capabilities") or {}).get("experimentalApi", False)
     elif method == "account/rateLimits/read" and os.environ.get("FAKE_CODEX_USAGE"):
         path = os.path.join(state_dir, "usage.json")
         primary = json.load(open(path)) if os.path.exists(path) else {"usedPercent": 25, "windowDurationMins": 300, "resetsAt": 4102444800}
@@ -197,6 +205,14 @@ def handle(msg):
             result = {"data": [{"id": "gpt-fake-1", "displayName": "GPT Fake 1"}, {"id": "gpt-hidden", "hidden": True}], "nextCursor": "p2"}
         else:
             result = {"data": [{"id": "gpt-fake-2", "displayName": "GPT Fake 2", "isDefault": True}], "nextCursor": None}
+            if os.environ.get("FAKE_CODEX_DAYBREAK") and record.get("experimental"):
+                def programs(cyber, availability):
+                    return {"availableAccessPrograms": {"cyber": cyber, "daybreakAvailability": availability}}
+                result["data"] += [
+                    {"id": "gpt-blue", "displayName": "GPT Blue", **programs(["standard", "daybreakBlue"], "available")},
+                    {"id": "gpt-plain", "displayName": "GPT Plain", **programs(["standard"], "unavailableForModel")},
+                    {"id": "gpt-locked", "displayName": "GPT Locked", **programs(["standard", "daybreakBlue"], "enrollmentRequired")},
+                    {"id": "gpt-cyber", "displayName": "GPT Cyber", **programs(["daybreakRed"], "available")}]
     elif method == "mcpServerStatus/list":
         result = {"data": [{"name": name, "tools": {"echo": {"name": "echo"}}, "toolsError": None} for name in mcp_servers()], "nextCursor": None}
         record["mcpPrepared"] = True
@@ -211,6 +227,8 @@ def handle(msg):
             out({"jsonrpc": "2.0", "id": msg_id, "error": {"code": -32600, "message": "no such thread"}})
             return
         record["resumed"] = True
+        if os.environ.get("FAKE_CODEX_DAYBREAK"):
+            record["resume"] = msg["params"]
         result = {"thread": {"id": tid}}
     elif method == "turn/start":
         out({"jsonrpc": "2.0", "id": msg_id, "result": {"turn": {"id": "t1"}}})

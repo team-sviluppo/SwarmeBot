@@ -35,6 +35,23 @@ public struct CodexDriver: ProviderDriver {
 
 // MARK: - Catalog
 
+/// OpenAI's Daybreak access programs. A program is asked for on each turn, on
+/// top of a model; the picker shows it as a row of its own, whose id is the
+/// model's plus a suffix. OpenAI decides who may use it.
+enum CodexProgram: String, CaseIterable {
+    case daybreakBlue, daybreakRed
+
+    var suffix: String { self == .daybreakBlue ? "@daybreak-blue" : "@daybreak-red" }
+    var label: String { self == .daybreakBlue ? "Daybreak Blue" : "Daybreak Red" }
+
+    static func split(_ id: String) -> (model: String, program: CodexProgram?) {
+        for program in allCases where id.hasSuffix(program.suffix) && id.count > program.suffix.count {
+            return (String(id.dropLast(program.suffix.count)), program)
+        }
+        return (id, nil)
+    }
+}
+
 public enum CodexCatalog {
     public static let staticModels = ModelCatalog(default: "gpt-5.6-sol", options: [
         ModelOption(id: "gpt-5.6-sol", label: "GPT-5.6 Sol"), ModelOption(id: "gpt-5.6-terra", label: "GPT-5.6 Terra"),
@@ -52,7 +69,7 @@ public enum CodexCatalog {
 
     /// Bare ids are official (a new cloud model must not fall to a local provider).
     public static func decode(_ id: String?) -> (model: String?, provider: String?) {
-        guard let id, !id.isEmpty else { return (nil, nil) }
+        guard let id = id.map({ CodexProgram.split($0).model }), !id.isEmpty else { return (nil, nil) }
         if let range = id.range(of: "::"), range.lowerBound > id.startIndex {
             return (String(id[range.upperBound...]), String(id[..<range.lowerBound]))
         }
@@ -162,6 +179,32 @@ public enum CodexCatalog {
         return records(payload).compactMap { $0.string ?? $0["id"]?.string ?? $0["slug"]?.string }.filter(isModelId)
     }
 
+    /// The picker rows of one `model/list` row: the model, then one per Daybreak
+    /// program this account may use on it. A model that does not take the
+    /// standard program (a cyber model) has no plain row.
+    static func pickerRows(_ row: JSON) -> [ModelOption] {
+        guard row["hidden"]?.bool != true, let id = row["id"]?.string, isModelId(id) else { return [] }
+        let name = row["displayName"]?.string?.trimmingCharacters(in: .whitespaces)
+        let label = name?.isEmpty == false ? row["displayName"]!.string! : id
+        let access = row["availableAccessPrograms"]
+        let accepted = access?["cyber"]?.array?.compactMap(\.string) ?? []
+        let open = !["enrollmentRequired", "unavailableForModel"].contains(access?["daybreakAvailability"]?.string ?? "")
+        let programs = open ? CodexProgram.allCases.filter { accepted.contains($0.rawValue) } : []
+        var options: [ModelOption] = []
+        if programs.isEmpty || accepted.contains("standard") { options.append(ModelOption(id: id, label: label)) }
+        for program in programs { options.append(ModelOption(id: id + program.suffix, label: "\(label) · \(program.label)")) }
+        return options
+    }
+
+    /// The `cyberAccessProgram` of a turn. The plain row of a model that also has
+    /// a Daybreak one says "standard" outright: leaving it out does not turn
+    /// Daybreak off on a thread that used it.
+    static func accessProgram(_ id: String?, options: [ModelOption]) -> String? {
+        guard let id else { return nil }
+        if let program = CodexProgram.split(id).program { return program.rawValue }
+        return options.contains { option in CodexProgram.allCases.contains { option.id == id + $0.suffix } } ? "standard" : nil
+    }
+
     /// The ChatGPT catalog the installed CLI can actually use (`model/list`, every page).
     @MainActor
     static func fromAppServer(cli: String, env: [String: String], timeout: TimeInterval = 8, onRateLimits: ((JSON) -> Void)? = nil) async -> ModelCatalog? {
@@ -207,10 +250,9 @@ public enum CodexCatalog {
                 var options: [ModelOption] = []
                 var defaultModel: String?
                 for row in rows {
-                    guard row["hidden"]?.bool != true, let id = row["id"]?.string, isModelId(id), !options.contains(where: { $0.id == id }) else { continue }
-                    let name = row["displayName"]?.string?.trimmingCharacters(in: .whitespaces)
-                    options.append(ModelOption(id: id, label: name?.isEmpty == false ? row["displayName"]!.string! : id))
-                    if row["isDefault"]?.bool == true { defaultModel = id }
+                    let found = pickerRows(row).filter { new in !options.contains { $0.id == new.id } }
+                    options += found
+                    if row["isDefault"]?.bool == true, let first = found.first { defaultModel = first.id }
                 }
                 guard !options.isEmpty else { return finish(nil) }
                 catalogResult = ModelCatalog(default: defaultModel ?? options[0].id, options: options)
@@ -218,7 +260,8 @@ public enum CodexCatalog {
             }
             process.onClose = { _ in finish(catalogResult) }
             process.start()
-            request("initialize", ["clientInfo": ["name": "swarmebot", "version": "1"]], "initialize")
+            // experimentalApi: the access programs are not declared without it
+            request("initialize", ["clientInfo": ["name": "swarmebot", "version": "1"], "capabilities": ["experimentalApi": true]], "initialize")
             Task { @MainActor in
                 try? await Task.sleep(nanoseconds: UInt64(timeout * 1_000_000_000))
                 finish(catalogResult)
@@ -411,6 +454,7 @@ final class CodexTurn {
     let turnId = newId()
     private unowned let instance: CodexInstance
     private let turn: SendTurnInput
+    private let accessProgram: String?
     private var threadId: String { turn.threadId }
     private var process: CLIProcess?
     private var settled = false
@@ -432,6 +476,7 @@ final class CodexTurn {
     init(instance: CodexInstance, turn: SendTurnInput) {
         self.instance = instance
         self.turn = turn
+        accessProgram = CodexCatalog.accessProgram(turn.model, options: instance.models.options)
         subtasks.onChange = { [weak self] task, isNew in
             guard let self else { return }
             var event = RuntimeEvent(provider: "codex", threadId: self.threadId, turnId: self.turnId,
@@ -635,6 +680,12 @@ final class CodexTurn {
             instance.noteRateLimits(p)
         case "turn/started":
             parentFinished = false
+        case "model/rerouted":
+            if let source = p["threadId"]?.string, source != providerThreadId { break }
+            guard let to = p["toModel"]?.string else { break }
+            effectiveModel = to
+            let why = p["reason"]?.string == "highRiskCyberActivity" ? "high-risk cyber activity" : p["reason"]?.string
+            emit(.runtimeError(message: "OpenAI answered with \(to) instead of \(p["fromModel"]?.string ?? "the chosen model")" + (why.map { " (\($0))" } ?? ""), setup: false))
         case "item/agentMessage/delta":
             if let delta = p["delta"]?.string, !delta.isEmpty {
                 sawStreamDelta = true
@@ -772,6 +823,7 @@ final class CodexTurn {
                 var params: JSONObject = ["threadId": .string(parent), "input": [["type": "text", "text": .string(
                     "SwarmeBot: the background subagents have finished. Use their results below to finish the original request. Do not repeat completed work.\n\(results)")]]]
                 if let effort = self.turn.effort { params["effort"] = .string(effort) }
+                if let program = self.accessProgram { params["cyberAccessProgram"] = .string(program) }
                 _ = try await self.request("turn/start", .object(params))
             } catch {
                 guard !self.settled else { return }
@@ -882,14 +934,21 @@ final class CodexTurn {
     }
 
     private func run(cwd: String) async throws {
-        _ = try await request("initialize", ["clientInfo": ["name": "swarmebot", "version": "1"]])
+        var hello: JSONObject = ["clientInfo": ["name": "swarmebot", "version": "1"]]
+        if accessProgram != nil { hello["capabilities"] = ["experimentalApi": true] }
+        _ = try await request("initialize", .object(hello))
         send(["jsonrpc": "2.0", "method": "initialized", "params": [:]])
         if let limits = try? await request("account/rateLimits/read", [:], timeout: 3) { instance.noteRateLimits(limits) }
         var codexThread: String?
         var startedModel: String?
+        let selection = CodexCatalog.decode(turn.model)
         if let cursor = turn.resumeCursor?.string, !cursor.isEmpty {
             do {
-                let resumed = try await request("thread/resume", ["threadId": .string(cursor)])
+                // a thread keeps the model it started with unless told otherwise
+                var params: JSONObject = ["threadId": .string(cursor)]
+                if let model = selection.model { params["model"] = .string(model) }
+                if let provider = selection.provider { params["modelProvider"] = .string(provider) }
+                let resumed = try await request("thread/resume", .object(params))
                 effectiveModel = resumed["model"]?.string
                 effectiveProvider = resumed["modelProvider"]?.string
                 codexThread = resumed["thread"]?["id"]?.string ?? cursor
@@ -898,7 +957,6 @@ final class CodexTurn {
             }
         }
         if codexThread == nil {
-            let selection = CodexCatalog.decode(turn.model)
             var params: JSONObject = ["cwd": .string(cwd), "model": JSON.from(selection.model)]
             if let provider = selection.provider { params["modelProvider"] = .string(provider) }
             params["sandbox"] = .string(instance.fullAuto ? "danger-full-access" : "workspace-write")
@@ -909,8 +967,8 @@ final class CodexTurn {
             codexThread = started["thread"]?["id"]?.string
             startedModel = started["model"]?.string
         }
-        effectiveModel = effectiveModel ?? startedModel ?? CodexCatalog.decode(turn.model).model
-        effectiveProvider = effectiveProvider ?? CodexCatalog.decode(turn.model).provider
+        effectiveModel = effectiveModel ?? startedModel ?? selection.model
+        effectiveProvider = effectiveProvider ?? selection.provider
         providerThreadId = codexThread
         emit(.sessionStarted(sessionId: codexThread, model: startedModel ?? turn.model, resumeCursor: nil))
         if let codexThread { try await prepareMCP(threadId: codexThread) }
@@ -920,6 +978,7 @@ final class CodexTurn {
         ]
         // absent, never null: null leaves the thread's effort alone just the same
         if let effort = turn.effort { params["effort"] = .string(effort) }
+        if let accessProgram { params["cyberAccessProgram"] = .string(accessProgram) }
         _ = try await request("turn/start", .object(params))
     }
 }

@@ -302,7 +302,19 @@ Contratto da rispettare: `docs/contract/http-sse.md` (congelato su SwarmeBot `1c
   dopo un turno di canale. L'automazione che parte rende ancora live la sua chat sul motore (contratto invariato),
   ma l'app non ci porta più lo schermo: chi stava su una chat di quel bot ci viene riportato (`switchTask`).
 
+- Catalogo Claude (22/12/2026): dalla CLI 2.1.354 il catalogo è compilato in bytecode, la lettura dal binario non trova
+  nulla e il selettore ripiegava in silenzio sulla lista fissa. Ora i modelli si chiedono alla CLI con la
+  `control_request` `initialize` (come l'Agent SDK: nessun prompt, nessun costo, `--setting-sources ""` per non far
+  partire gli hook) e la risposta segue l'account: Mythos c'è solo se l'organizzazione è verificata. La lettura dal
+  binario resta per le CLI vecchie, la lista fissa per quando la CLI non risponde.
+- Daybreak (Codex) è un programma da chiedere a ogni turno (`cyberAccessProgram`, richiede `experimentalApi`), non un
+  modello. Nel selettore è una riga con id `<modello>@daybreak-blue|red`, dai programmi dichiarati da `model/list`; il
+  suffisso non arriva mai a OpenAI. Ometterlo non lo spegne: la riga semplice dello stesso modello manda `standard`.
+- `thread/resume` di Codex tiene il modello con cui il thread è nato: modello e provider vanno passati a ogni ripresa.
+
 ## Non verificato dal vivo
+
+- Daybreak Red e i modelli `gpt-*-cyber`, e l'avviso `model/rerouted`: provati solo contro `parity/fake_codex.py`.
 
 - Box reale (ascii.dev) e boxAgent: verificati contro `parity/fake_box.py`, non contro il provider (serve un token `box_`).
 - VM locale, Cua Driver e una VPS: la parità usa `parity/fake_docker.py`. Non è stato provato un demone Docker, un'immagine Cua né una macchina SSH.

@@ -223,7 +223,7 @@ to log in.
 | Agent | How SwarmeBot drives it |
 |---|---|
 | **Claude Code** (`claude`) | stream-json, session resume, permission broker over MCP, `ask_user` questions |
-| **Codex** (`codex app-server`) | JSON-RPC, approvals, questions, model list |
+| **Codex** (`codex app-server`) | JSON-RPC, approvals, questions, model list with Daybreak access |
 | **pi** (`pi --mode rpc`) | its own RPC, one session per file, model switching |
 | **Antigravity** (`agy`) | print mode with conversation resume |
 | **ACP agents** | Agent Client Protocol: Gemini CLI, Grok CLI, Kimi CLI, Factory Droid, Cursor Agent, OpenCode Go, Qwen Code, Hermes |
