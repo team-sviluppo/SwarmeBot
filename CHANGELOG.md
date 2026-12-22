@@ -3,6 +3,18 @@
 Release notes describe user-visible changes since the previous version and must always be written in English.
 Before publishing a release, add a section with its exact version number.
 
+## [0.7.9]
+
+### Models
+
+- The Claude model list follows your account again: current models lead, and Claude Mythos appears if your organization is verified for it.
+- If your OpenAI account has Daybreak access, the models that support it get their own entry in the picker (for example "GPT-6-Sol · Daybreak Blue"). The plain entry of the same model asks for standard safeguards.
+- When OpenAI moves a request to another model, the chat says so.
+
+### Fixes
+
+- Choosing another Codex model now applies to a chat that has already started, instead of only to new ones.
+
 ## [0.7.8]
 
 ### Channels
